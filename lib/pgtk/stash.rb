@@ -39,9 +39,11 @@ class Pgtk::Stash
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
+  NOW_RE = /(?<![a-z0-9_])now\s*\(\s*\)/i
+
   SEPARATOR = ' --%*@#~($-- '
 
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :NOW_RE, :SEPARATOR
 
   # Initialize a new Stash with query caching.
   #
@@ -258,7 +260,7 @@ class Pgtk::Stash
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
+      cache(pure, key, params, result, ret, tables, marks) unless NOW_RE.match?(pure)
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret
