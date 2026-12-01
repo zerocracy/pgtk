@@ -69,6 +69,8 @@ class Pgtk::Test < Minitest::Test
       Rake::Task[lb].invoke
       assert_path_exists(f)
       yield(f)
+    ensure
+      stop(File.join(dir, 'pgsql'))
     end
   end
 
@@ -77,6 +79,32 @@ class Pgtk::Test < Minitest::Test
       pool = Pgtk::Pool.new(Pgtk::Wire::Yaml.new(f), max: size, log: log)
       pool.start!
       yield(pool)
+    end
+  end
+
+  private
+
+  # Stop the PostgreSQL server the 'pgsql' task started locally in +home+,
+  # before Dir.mktmpdir removes it, since the server is otherwise stopped only
+  # when the process exits and keeps writing into a directory that is gone.
+  # INT is a fast shutdown, which doesn't wait for the pool's connections.
+  # It goes to the postmaster PostgreSQL names in 'postmaster.pid', since the
+  # PID in 'pid' is the 'sh' that Process.spawn puts in between whenever the
+  # command line carries an escaped '-c' setting; that 'sh' ends with it.
+  # The 'pid' file goes too, so the task's exit hook, which kills only a
+  # server whose file is still there, leaves alone whatever reuses the PID.
+  def stop(home)
+    file = File.join(home, 'pid')
+    return unless File.exist?(file)
+    pid = Integer(File.read(file))
+    File.delete(file)
+    postmaster = File.join(home, 'postmaster.pid')
+    main = File.exist?(postmaster) ? Integer(File.readlines(postmaster).first) : pid
+    begin
+      Process.kill('INT', main)
+      Process.wait(pid)
+    rescue Errno::ESRCH, Errno::ECHILD
+      nil
     end
   end
 end
