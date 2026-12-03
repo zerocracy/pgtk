@@ -294,6 +294,26 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_cap_keeps_recent_entries_across_sql_groups
+    pool = Minitest::Mock.new
+    pool.expect(:start!, nil)
+    pool.expect(:exec, [], [String])
+    stash = Pgtk::Stash.new(pool, cap: 2, capping: 60, retirement: nil, refill: nil)
+    tick = nil
+    Concurrent::TimerTask.stub(:execute, ->(**, &job) { tick = job }) { stash.start! }
+    lookup = 'SELECT title FROM book WHERE id = $1'
+    lookups = [[lookup, [1]], ['SELECT id FROM book', []], [lookup, [2]]]
+    lookups.each_with_index do |(sql, args), index|
+      pool.expect(:exec, [], [sql, args, 0])
+      Time.stub(:now, Time.at(index)) { stash.exec(sql, args) }
+    end
+    tick.call
+    lookups.last(2).each { |sql, args| assert_empty(stash.exec(sql, args)) }
+    pool.expect(:exec, [], [lookup, [1], 0])
+    assert_empty(stash.exec(lookup, [1]))
+    assert_mock(pool)
+  end
+
   def test_retire_oldest_queries
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool, retire: 0.1, capping: 0.1)
