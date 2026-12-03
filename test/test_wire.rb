@@ -20,6 +20,25 @@ class TestWire < Pgtk::Test
     end
   end
 
+  def test_reports_invalid_yaml_mappings
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'connection.yml')
+      root = "The root of YAML file #{file.inspect} must be a mapping"
+      node = "The node 'reporting' in YAML file #{file.inspect} must be a mapping"
+      [
+        ['', root], ['# only a comment', root], ['- reporting', root], ['local', root],
+        ['reporting: local', node], ['reporting: [localhost]', node], ['reporting: false', node],
+        ['reporting:', node], ['other: {}', "The node 'reporting' not found in YAML file #{file.inspect}"]
+      ].each do |text, expected|
+        File.write(file, text)
+        assert_equal(
+          expected,
+          assert_raises(ArgumentError) { Pgtk::Wire::Yaml.new(file, 'reporting').connection }.message
+        )
+      end
+    end
+  end
+
   def test_connects_via_env_variable
     fake_config do |f|
       c = YAML.load_file(f)['pgsql']
