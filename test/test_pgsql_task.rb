@@ -93,6 +93,8 @@ class TestPgsqlTask < Pgtk::Test
       end
       Rake::Task['p2'].invoke
       assert(YAML.load_file(File.join(dir, 'cfg.yml'))['pgsql']['url'].start_with?('jdbc:postgresql://localhost'))
+    ensure
+      stop(File.join(dir, 'pgsql'))
     end
   end
 
@@ -116,6 +118,8 @@ class TestPgsqlTask < Pgtk::Test
           assert_equal('ok', qbash("docker exec #{container} bash -c \"test -f #{dir}/pgsql.log && echo 'ok'\""))
         end
       end
+    ensure
+      stop(File.join(dir, 'pgsql'))
     end
   end
 
