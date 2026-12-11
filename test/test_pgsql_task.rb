@@ -7,6 +7,7 @@ require 'rake'
 require 'tmpdir'
 require 'yaml'
 require_relative '../lib/pgtk/pgsql_task'
+require_relative '../lib/pgtk/wire/yaml'
 require_relative 'test__helper'
 
 # Pgsql rake task test.
@@ -40,6 +41,27 @@ class TestPgsqlTask < Pgtk::Test
       attempts.last
     )
     connection.verify
+  end
+
+  def test_writes_connection_config_in_new_directories
+    Dir.mktmpdir do |dir|
+      yaml = File.join(dir, 'config', 'local', 'db.yml')
+      task =
+        Pgtk::PgsqlTask.new(:nested_pgsql_config) do |t|
+          t.dir = File.join(dir, 'pgsql')
+          t.yaml = yaml
+          t.quiet = true
+        end
+      stop = nil
+      task.stub(:at_exit, ->(&cleanup) { stop = cleanup }) do
+        Rake::Task['nested_pgsql_config'].invoke
+        connection = Pgtk::Wire::Yaml.new(yaml).connection
+        assert_equal('test', connection.exec('SELECT current_database()').getvalue(0, 0))
+      ensure
+        connection&.close
+        stop&.call
+      end
+    end
   end
 
   def test_local_waits_for_database_connection
