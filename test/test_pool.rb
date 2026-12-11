@@ -24,9 +24,11 @@ require_relative 'test__helper'
 class TestPool < Pgtk::Test
   def test_reads_version
     fake_pool do |pool|
-      ver = pool.version
-      assert(ver.start_with?('1'))
-      refute_includes(ver, ' ')
+      expected = pool.exec('SHOW server_version').first.fetch('server_version').split.first
+      pool.stub(:exec, ->(*) { flunk('Reading the negotiated version issued a SQL query') }) do
+        assert_equal(expected, pool.version)
+        assert_equal(expected, pool.version)
+      end
     end
   end
 
