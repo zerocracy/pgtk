@@ -56,9 +56,13 @@ class Pgtk::Retry
   # @param [Pgtk::Pool] pool The pool to decorate
   # @param [Integer] attempts Number of attempts to make (default: 3)
   def initialize(pool, attempts: 3)
-    raise(ArgumentError, "Attempts must be at least 2, while #{attempts} provided") if attempts < 2
+    count = Integer(attempts, exception: false)
+    unless count && count == attempts
+      raise(ArgumentError, "Attempts must be a whole number, while #{attempts.inspect} provided")
+    end
+    raise(ArgumentError, "Attempts must be at least 2, while #{attempts} provided") if count < 2
     @pool = pool
-    @attempts = attempts
+    @attempts = count
   end
 
   # Start a new connection pool with the given arguments.

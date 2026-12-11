@@ -19,6 +19,15 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestRetry < Pgtk::Test
+  def test_refuses_fractional_and_nonfinite_attempts
+    [2.5, Float::NAN, Float::INFINITY].each do |attempts|
+      assert_raises(ArgumentError) { Pgtk::Retry.new(nil, attempts:) }
+    end
+    fake_pool do |pool|
+      assert_equal('42', Pgtk::Retry.new(pool, attempts: 2.0).exec('SELECT 42 AS n').first['n'])
+    end
+  end
+
   def test_takes_version
     fake_pool do |pool|
       refute_nil(Pgtk::Retry.new(pool).version)
