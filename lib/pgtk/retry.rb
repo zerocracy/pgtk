@@ -5,6 +5,7 @@
 
 require_relative '../pgtk'
 require_relative 'impatient'
+require_relative 'pool/busy'
 
 # Retry is a decorator for Pool that automatically retries failed SELECT queries.
 # It provides fault tolerance for transient database errors by retrying read-only
@@ -92,6 +93,8 @@ class Pgtk::Retry
   # exponential backoff (see BACKOFFS) is applied between attempts, so
   # that a SELECT failing against an upstream pool that is in its
   # login-failure cache window does not amplify the storm.
+  # If checkout raises Pgtk::Pool::Busy, the pool has not dispatched the
+  # statement at all. Retry checkout for reads and writes in that case.
   #
   # @param [String] sql The SQL query with params inside (possibly)
   # @return [Array] Result rows
@@ -100,6 +103,10 @@ class Pgtk::Retry
     attempt = 0
     begin
       @pool.exec(sql, *)
+    rescue Pgtk::Pool::Busy => e
+      attempt += 1
+      raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
+      retry
     rescue StandardError, Pgtk::Impatient::TooSlow => e
       raise(e) unless query.strip.upcase.start_with?('SELECT')
       attempt += 1
