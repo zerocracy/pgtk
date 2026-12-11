@@ -50,6 +50,14 @@ require_relative 'impatient'
 # License:: MIT
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
+  CTE_WRITES = /\b(?:insert|update|delete|merge|into|for|nextval|setval)\b/i
+  CTE_COLUMNS = /\A\s*WITH\s+(?:RECURSIVE\s+)?[\w$]+\s*\([\w$,\s]+\)(?=\s+AS\b)/i
+  CTE_NAME = /\A\s*WITH\s+(?:RECURSIVE\s+)?([[:alpha:]_][[:alnum:]_$]*)\s*(?:\([\w$,\s]+\))?\s+AS\b/i
+  CTE_CALL = /(?:(?<schema>[[:alnum:]_$]+)\s*\.\s*)?(?<name>[[:alnum:]_$]+)\s*\(/i
+  AGGREGATES = %w[count sum avg min max].freeze
+  CLAUSES = %w[as materialized select from where join on and or in exists not].freeze
+  TRANSIENT = [PG::ConnectionBad, PG::TRDeadlockDetected, PG::TRSerializationFailure, Pgtk::Impatient::TooSlow].freeze
+  private_constant :CTE_WRITES, :CTE_COLUMNS, :CTE_NAME, :CTE_CALL, :AGGREGATES, :CLAUSES, :TRANSIENT
 
   # Constructor.
   #
@@ -101,7 +109,7 @@ class Pgtk::Retry
     begin
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
-      raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) unless query.strip.upcase.start_with?('SELECT') || (TRANSIENT.any? { |t| e.is_a?(t) } && cte?(query))
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -115,6 +123,30 @@ class Pgtk::Retry
   # @return [Object] Result of the block
   def transaction(&)
     @pool.transaction(&)
+  end
+
+  private
+
+  # Accept a single WITH query containing SELECT and no write or locking
+  # clause. Ambiguous punctuation and words inside literals can suppress a retry.
+  def cte?(query)
+    sql = query.rstrip.delete_suffix(';')
+    label = CTE_NAME.match(sql)
+    return false unless label && /\bSELECT\b/i.match?(sql)
+    body = sql.sub(CTE_COLUMNS, 'WITH')
+    return false if %r{;|,|::|/\*|--|"|\\|\$[[:alpha:]_]*\$}.match?(body) || CTE_WRITES.match?(body)
+    return false if /\b(?:from|join|table)\b(?!\s+#{Regexp.escape(label[1])}(?![[:alnum:]_$]|\s*\.))/i.match?(body)
+    unless /\A\s*WITH\s+RECURSIVE\b/i.match?(sql)
+      definition = /\A\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(([^()'"]*)\)\s*SELECT\b/i.match(sql[label.end(0)..])
+      return false unless definition && !/\b(?:from|join|table)\b/i.match?(definition[1])
+    end
+    body.scan(CTE_CALL).all? do |schema, name|
+      if schema
+        schema.casecmp?('pg_catalog') && AGGREGATES.include?(name.downcase)
+      else
+        CLAUSES.include?(name.downcase)
+      end
+    end
   end
 end
 
