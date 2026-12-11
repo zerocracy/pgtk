@@ -119,9 +119,13 @@ class Pgtk::Stash
   # @param [Array] params Query parameters
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
-  def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+  def exec(query, params = [], result = 0, &)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure, code, tables = RowLock.analyze(sql)
+    return modify(sql, params, result, tables) if tables && !tables.empty?
+    write = MODS_RE.match?(code)
+    return @pool.exec(sql, params, result, &) if tables && !write
+    if write || /(^|\s)pg_[a-z_]+\(/.match?(code)
       modify(pure, params, result)
     else
       select(pure, params, result)
@@ -218,8 +222,7 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = pure.scan(ALTS_RE).flatten
+  def modify(pure, params, result, tables = pure.scan(ALTS_RE).flatten)
     tables.uniq!
     affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
     @entrance.with_write_lock do
@@ -418,3 +421,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/row_lock'
