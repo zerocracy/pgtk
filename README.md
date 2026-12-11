@@ -45,15 +45,13 @@ require 'pgtk/pgsql_task'
 Pgtk::PgsqlTask.new :pgsql do |t|
   # Temp directory with PostgreSQL files:
   t.dir = 'target/pgsql'
-  # To delete the directory on every start;
-  t.fresh_start = true
+  # Delete the previous target/pgsql directory before starting.
+  t.fresh = true
   t.user = 'test'
   t.password = 'test'
   t.dbname = 'test'
   # YAML file to be created with connection details:
   t.yaml = 'target/pgsql-config.yml'
-  # List of contexts or empty if all:
-  t.contexts = '!test'
   # List of PostgreSQL configuration options:
   t.config = {
     log_min_messages: 'ERROR',
@@ -74,12 +72,13 @@ Pgtk::LiquibaseTask.new liquibase: :pgsql do |t|
   t.master = 'liquibase/master.xml'
   # YAML files connection details:
   t.yaml = ['target/pgsql-config.yml', 'config.yml']
-  # Reduce the amount of log messages (TRUE by default):
-  t.quiet = false
-  # Overwriting default version of PostgreSQL server:
-  t.postgresql_version = '42.7.0'
-  # Overwriting default version of Liquibase:
-  t.liquibase_version = '3.2.2'
+  # Exclude changesets in the test context.
+  t.contexts = '!test'
+  # Use the quiet Maven output during the update.
+  t.quiet = true
+  # The Maven dependencies are the JDBC driver and the Liquibase plugin.
+  t.postgresql = '42.7.15'
+  t.liquibase = '3.2.2'
 end
 ```
 
@@ -273,14 +272,14 @@ You can configure `Stash` with optional parameters:
 ```ruby
 stash = Pgtk::Stash.new(
   pgsql,
-  cap: 10_000,          # Maximum cached query results (default: 10,000)
-  cap_interval: 60,     # Seconds between cache size enforcement (default: 60)
-  refill_interval: 16,  # Seconds between stale query refilling (default: 16)
-  refill_delay: 0.5,    # Seconds to wait before refilling the cache
-  retire: 60,           # Maximum age in seconds to keep a query in cache
-  retire_interval: 5.5, # How often to retire (default: 60)
-  threads: 4,           # Worker threads for background refilling (default: 4)
-  max_queue_length: 128 # Maximum refilling tasks in queue (default: 128)
+  cap: 10_000,     # Limit on cached results
+  capping: 60,     # Seconds between cap checks
+  refill: 16,      # Seconds between checks for stale results
+  delay: 0.5,      # Seconds to wait before refilling a result
+  retire: 60,      # Maximum age of a cached result, in seconds
+  retirement: 5.5, # Seconds between retirement checks
+  threads: 4,      # Background workers for cache refills
+  maxqueue: 128    # Maximum number of pending refill tasks
 )
 ```
 
@@ -355,7 +354,7 @@ Read
 [these guidelines](https://www.yegor256.com/2014/04/15/github-guidelines.html).
 Make sure your build is green before you contribute
 your pull request. You will need to have
-[Ruby](https://www.ruby-lang.org/en/) 2.3+ and
+[Ruby](https://www.ruby-lang.org/en/) 3.3+ and
 [Bundler](https://bundler.io/) installed. Then:
 
 ```bash
