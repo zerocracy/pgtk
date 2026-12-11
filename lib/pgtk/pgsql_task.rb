@@ -113,7 +113,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   def detect(what)
     case what
     when :local
-      qbash('postgres -V; initdb -V', accept: nil, both: true)[1].zero?
+      qbash('postgres -V && initdb -V && createdb -V', accept: nil, both: true)[1].zero?
     when :docker
       qbash('docker -v', accept: nil, both: true)[1].zero?
     end

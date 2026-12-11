@@ -42,6 +42,29 @@ class TestPgsqlTask < Pgtk::Test
     connection.verify
   end
 
+  def test_detects_a_complete_local_installation
+    task = Pgtk::PgsqlTask.new(:detect_local_binaries)
+    Dir.mktmpdir do |dir|
+      bins = %w[postgres initdb createdb].map { |bin| File.join(dir, bin) }
+      bins.each do |bin|
+        File.write(bin, "#!/bin/sh\nexit 0\n")
+        File.chmod(0o755, bin)
+      end
+      previous = ENV.fetch('PATH')
+      begin
+        ENV['PATH'] = dir
+        assert(task.__send__(:detect, :local))
+        bins.each do |bin|
+          File.chmod(0o644, bin)
+          refute(task.__send__(:detect, :local), File.basename(bin))
+          File.chmod(0o755, bin)
+        end
+      ensure
+        ENV['PATH'] = previous
+      end
+    end
+  end
+
   def test_local_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:local_readiness)
     connection = Minitest::Mock.new
