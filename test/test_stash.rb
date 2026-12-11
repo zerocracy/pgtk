@@ -43,6 +43,16 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_detects_writes_within_one_clock_tick
+    same = Time.utc(2026, 1, 1)
+    interleaved(same, same, {})
+  end
+
+  def test_detects_writes_after_clock_rollback
+    original = Time.utc(2026, 1, 1)
+    interleaved(original, original - 60, { 'book' => original })
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
@@ -636,6 +646,30 @@ class TestStash < Pgtk::Test
     end
   rescue StandardError => e
     crashes << "reader: #{e.class}: #{e.message}"
+  end
+
+  def interleaved(first, second, versions)
+    fake_pool do |pool|
+      query = 'SELECT title FROM book ORDER BY id'
+      state = { queries: {}, tables: {}, table_mod: versions }
+      stash = nil
+      written = false
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool,
+          lambda do |sql|
+            next unless sql == query && !written
+            written = true
+            Time.stub(:now, second) { stash.exec('INSERT INTO book (title) VALUES ($1)', ['during']) }
+          end
+        ),
+        stash: state
+      )
+      Time.stub(:now, first) { stash.exec('INSERT INTO book (title) VALUES ($1)', ['before']) }
+      assert_equal(['before'], stash.exec(query).map { |row| row.fetch('title') })
+      assert_equal(%w[before during], stash.exec(query).map { |row| row.fetch('title') })
+      assert_kind_of(Integer, state[:table_mod].fetch('book'))
+    end
   end
 
   def diverged(stash, pool, count)
