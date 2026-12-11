@@ -119,8 +119,12 @@ class Pgtk::Stash
   # @param [Array] params Query parameters
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
-  def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+  def exec(query, params = [], result = 0, &)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    views = Refresh.targets(sql)
+    views += @refreshed if @refreshed && !@refreshed.empty? && Refresh.commits?(sql)
+    return modify(sql, params, result, views + sql.scan(ALTS_RE).flatten, &) unless views.empty?
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -133,10 +137,26 @@ class Pgtk::Stash
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
   def transaction
+    refreshed = []
+    completed = false
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+      scope = Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance)
+      scope.refreshed = refreshed
+      completed = true
+      yield(scope)
+    rescue StandardError
+      completed = false
+      raise
     end
+  rescue PG::ServerError => e
+    completed = false if e.result
+    raise
+  ensure
+    @entrance.with_write_lock { invalidate(refreshed) } if completed && !refreshed.empty?
   end
+
+  attr_writer :refreshed
+  protected :refreshed=
 
   private
 
@@ -218,39 +238,8 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = pure.scan(ALTS_RE).flatten
-    tables.uniq!
-    affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
-    @entrance.with_write_lock do
-      affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
-    end
-    begin
-      @pool.exec(pure, params, result).tap do
-        now = Time.now
-        @entrance.with_write_lock do
-          affected.each do |t|
-            @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
-            end
-          end
-        end
-      end
-    rescue StandardError
-      @entrance.with_write_lock do
-        affected.each { |t| @stash[:table_inflight][t] -= 1 }
-      end
-      raise
-    end
-  end
-
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if @refreshed && !@refreshed.empty?
     key = params.join(SEPARATOR)
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
@@ -418,3 +407,6 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/refresh'
+require_relative 'stash/writes'
