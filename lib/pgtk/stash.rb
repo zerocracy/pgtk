@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/maintenance'
 
 # Database query cache implementation.
 #
@@ -334,13 +335,14 @@ class Pgtk::Stash
   # @return [nil]
   def launch!
     @tpool = Concurrent::FixedThreadPool.new(@threads)
+    @maintenance = Maintenance.new(@tpool, @loog)
     capper! if @capping
     retiree! if @retirement
     refiller! if @refill
   end
 
   def capper!
-    Concurrent::TimerTask.execute(execution_interval: @capping, executor: @tpool) do
+    @maintenance.every(:capper, @capping) do
       loop do
         break if cached <= @cap
         @entrance.with_write_lock do
@@ -356,7 +358,7 @@ class Pgtk::Stash
   end
 
   def retiree!
-    Concurrent::TimerTask.execute(execution_interval: @retirement, executor: @tpool) do
+    @maintenance.every(:retiree, @retirement) do
       @entrance.with_write_lock do
         @stash[:queries].each_key do |q|
           @stash[:queries][q].delete_if { |_, h| h[:used] < Time.now - @retire }
@@ -373,7 +375,7 @@ class Pgtk::Stash
   end
 
   def refiller!
-    Concurrent::TimerTask.execute(execution_interval: @refill, executor: @tpool) do
+    @maintenance.every(:refiller, @refill) do
       ranked.each { |q| replenish(q) }
     end
   end
@@ -403,7 +405,7 @@ class Pgtk::Stash
     return unless snapshot
     snapshot.each do |k, params, result, mark|
       next if @tpool.queue_length >= @maxqueue
-      @tpool.post do
+      @maintenance.refill do
         ret = @pool.exec(query, params, result)
         @entrance.with_write_lock do
           h = @stash[:queries][query]&.dig(k)
