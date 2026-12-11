@@ -600,6 +600,27 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_foreign_key_replacements
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE teams (id INTEGER PRIMARY KEY)')
+      pool.exec('CREATE TABLE members (team INTEGER REFERENCES teams ON DELETE SET NULL)')
+      pool.exec('CREATE TABLE assignments (team INTEGER DEFAULT 9 REFERENCES teams ON UPDATE SET DEFAULT)')
+      pool.exec('INSERT INTO teams VALUES (1), (2), (9)')
+      pool.exec('INSERT INTO members VALUES (1)')
+      pool.exec('INSERT INTO assignments VALUES (2)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      first = 'SELECT team FROM members'
+      second = 'SELECT team FROM assignments'
+      assert_equal('1', stash.exec(first).first['team'])
+      assert_equal('2', stash.exec(second).first['team'])
+      stash.exec('DELETE FROM teams WHERE id = 1')
+      stash.exec('UPDATE teams SET id = 3 WHERE id = 2')
+      assert_nil(stash.exec(first).first['team'])
+      assert_equal('9', stash.exec(second).first['team'])
+    end
+  end
+
   private
 
   def hammer(stash, count, writers, readers, seconds)

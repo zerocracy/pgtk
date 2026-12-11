@@ -303,8 +303,7 @@ class Pgtk::Stash
     end
   end
 
-  # Discover ON DELETE CASCADE / ON UPDATE CASCADE foreign keys so that a
-  # modify on the parent table also invalidates cached queries on children.
+  # Discover foreign key actions that change child rows when a parent is modified.
   def cascade!
     direct = Hash.new { |h, k| h[k] = [] }
     @pool.exec(<<~SQL).each { |r| direct[r['parent']] << r['child'] }
@@ -317,7 +316,8 @@ class Pgtk::Stash
         ON ccu.constraint_name = tc.constraint_name
         AND ccu.table_schema = tc.table_schema
       WHERE tc.constraint_type = 'FOREIGN KEY'
-        AND (rc.delete_rule = 'CASCADE' OR rc.update_rule = 'CASCADE')
+        AND (rc.delete_rule IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
+          OR rc.update_rule IN ('CASCADE', 'SET NULL', 'SET DEFAULT'))
         AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
     SQL
     @cascades = direct.keys.to_h { |p| [p, transitive(p, direct, []).uniq] }
