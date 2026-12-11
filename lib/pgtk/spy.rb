@@ -92,7 +92,13 @@ class Pgtk::Spy
   # @return [Object] Result of the block
   def transaction
     @pool.transaction do |t|
+      t.boundaries(&@block) if @block && t.respond_to?(:boundaries)
       yield(Pgtk::Spy.new(t, &@block))
     end
+  end
+
+  # Pass a subscription through a nested spy to the bound session.
+  def boundaries(&)
+    @pool.boundaries(&) if @pool.respond_to?(:boundaries)
   end
 end

@@ -19,6 +19,34 @@ class Pgtk::Pool::Txn
     @log = log
   end
 
+  # Subscribe to the boundaries of the transaction that yielded this session.
+  # PostgreSQL completed the initial command before the session was yielded.
+  def boundaries(&observer)
+    return unless @opened
+    (@observers ||= []) << observer
+    yield(*@opened)
+  end
+
+  # Send a boundary command and publish the outcome confirmed by PostgreSQL.
+  def boundary(sql)
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    command =
+      begin
+        exec(sql, &:cmd_status)
+      rescue PG::ServerError => e
+        if sql == 'COMMIT' && e.result && @conn.transaction_status == PG::Constants::PQTRANS_IDLE
+          begin
+            notify('ROLLBACK', start)
+          rescue StandardError => failure
+            @log.warn("Observer failed after rejected COMMIT: #{failure.message}")
+          end
+        end
+        raise
+      end
+    notify(command == 'BEGIN' ? sql : command, start)
+    command
+  end
+
   # Exec a single parameterized command.
   # @param [String] query The SQL query with params inside (possibly)
   # @param [Array] args List of arguments
@@ -58,5 +86,21 @@ class Pgtk::Pool::Txn
       @log.info("#{sql} >> #{start.ago}")
     end
     out
+  end
+
+  private
+
+  def notify(sql, start)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
+    @opened = sql == 'START TRANSACTION' ? [sql, elapsed] : nil
+    observers = @observers
+    @observers = nil unless @opened
+    first = nil
+    observers&.each do |observer|
+      observer.call(sql, elapsed)
+    rescue StandardError => e
+      first ||= e
+    end
+    raise(first) if first
   end
 end

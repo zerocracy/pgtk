@@ -138,6 +138,11 @@ class Pgtk::Stash
     end
   end
 
+  # Pass subscriptions to the transaction's PostgreSQL session.
+  def boundaries(&)
+    @pool.boundaries(&) if @pool.respond_to?(:boundaries)
+  end
+
   private
 
   def queries
