@@ -253,6 +253,10 @@ class Pgtk::Stash
   def select(pure, params, result)
     key = params.join(SEPARATOR)
     ret = @stash.dig(:queries, pure, key, :ret)
+    unless ret && @stash.dig(:queries, pure, key, :result) == result
+      key = [key, result]
+      ret = @stash.dig(:queries, pure, key, :ret)
+    end
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
       tables.uniq!

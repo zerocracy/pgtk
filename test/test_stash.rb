@@ -207,6 +207,39 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_caches_text_and_binary_results_separately
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('one')")
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT $1::int4 AS n FROM book'
+      [[0, 1], [1, 0]].each_with_index do |formats, index|
+        params = [42 + index]
+        cached = formats.to_h { |format| [format, stash.exec(query, params, format)] }
+        cached.each do |format, value|
+          assert_equal(pool.exec(query, params, format), value)
+          assert_same(value, stash.exec(query, params, format))
+        end
+      end
+    end
+  end
+
+  def test_reuses_a_legacy_result
+    fake_pool do |pool|
+      pool.exec("INSERT INTO book (title) VALUES ('one')")
+      query = 'SELECT $1::int4 AS n FROM book'
+      args = [42]
+      shared = { queries: {}, tables: {} }
+      stash = Pgtk::Stash.new(pool, stash: shared)
+      binary = stash.exec(query, args, 1)
+      entries = shared.fetch(:queries).fetch(query)
+      key = entries.keys.fetch(0)
+      entries[key.first] = entries.delete(key)
+      assert_same(binary, stash.exec(query, args, 1))
+      assert_equal(pool.exec(query, args), stash.exec(query, args))
+      assert_same(binary, stash.exec(query, args, 1))
+    end
+  end
+
   def test_dump_not_started_inner_state
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
