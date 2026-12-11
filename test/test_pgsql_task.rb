@@ -96,6 +96,28 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_saves_pid_of_server_itself_when_configured
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Pgtk::PgsqlTask.new(:p4) do |t|
+        t.dir = home
+        t.user = 'hello'
+        t.password = 'the password'
+        t.dbname = 'test'
+        t.yaml = File.join(dir, 'cfg.yml')
+        t.quiet = true
+        t.docker = :never
+        t.config = { log_min_messages: 'warning', application_name: 'with spaces & quotes\'' }
+      end
+      Rake::Task['p4'].invoke
+      assert_equal(
+        Integer(File.readlines(File.join(home, 'postmaster.pid')).first),
+        Integer(File.read(File.join(home, 'pid'))),
+        'the saved PID must be the postmaster, not a shell between it and Ruby'
+      )
+    end
+  end
+
   def test_not_quiet
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|

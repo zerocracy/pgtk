@@ -175,14 +175,8 @@ class Pgtk::PgsqlTask < Rake::TaskLib
         stdout:
       )
     end
-    cmd = [
-      'postgres',
-      '-k', Shellwords.escape(home),
-      '-D', Shellwords.escape(home),
-      @config.map { |k, v| "-c #{Shellwords.escape("#{k}=#{v}")}" },
-      "--port=#{port}"
-    ].join(' ')
-    pid = Process.spawn(cmd, $stdout => File.join(home, 'stdout.txt'), $stderr => File.join(home, 'stderr.txt'))
+    cmd = ['postgres', '-k', home, '-D', home, *@config.flat_map { |k, v| ['-c', "#{k}=#{v}"] }, "--port=#{port}"]
+    pid = Process.spawn(*cmd, $stdout => File.join(home, 'stdout.txt'), $stderr => File.join(home, 'stderr.txt'))
     File.write(File.join(@dir, 'pid'), pid)
     at_exit do
       qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
@@ -198,7 +192,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
         false
       end
     rescue WaitUtil::TimeoutError => e
-      puts("+ #{cmd}")
+      puts("+ #{cmd.shelljoin}")
       puts("stdout:\n#{File.read(File.join(home, 'stdout.txt'))}")
       puts("stderr:\n#{File.read(File.join(home, 'stderr.txt'))}")
       raise(IOError, "Failed to start PostgreSQL database server on port #{port}: #{e.message}")
