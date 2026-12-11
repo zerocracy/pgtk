@@ -203,6 +203,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       puts("stderr:\n#{File.read(File.join(home, 'stderr.txt'))}")
       raise(IOError, "Failed to start PostgreSQL database server on port #{port}: #{e.message}")
     end
+    return pid if @dbname == 'postgres'
     qbash(
       'createdb',
       '--host', 'localhost',

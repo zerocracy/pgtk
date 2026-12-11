@@ -96,6 +96,23 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_uses_the_initial_postgres_database
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'cfg.yml')
+      Pgtk::PgsqlTask.new(:initial_postgres) do |t|
+        t.dir = File.join(dir, 'pgsql')
+        t.dbname = 'postgres'
+        t.yaml = file
+        t.quiet = true
+      end
+      Rake::Task[:initial_postgres].invoke
+      config = YAML.load_file(file).fetch('pgsql')
+      PG.connect(config.except('url')) do |conn|
+        assert_equal('postgres', conn.exec('SELECT current_database()').getvalue(0, 0))
+      end
+    end
+  end
+
   def test_not_quiet
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|
