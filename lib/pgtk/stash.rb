@@ -257,8 +257,9 @@ class Pgtk::Stash
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
-      ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
+      bindings = Bindings.snapshot(params)
+      ret = @pool.exec(pure, bindings || params, result)
+      cache(pure, key, bindings, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret
@@ -395,7 +396,7 @@ class Pgtk::Stash
       @entrance.with_read_lock do
         pinned = tables.to_h { |t| [t, @stash[:table_mod][t]] }
         @stash[:queries][query]&.filter_map do |k, h|
-          next unless h[:stale]
+          next unless h[:stale] && h[:params]
           next if h[:stale] > Time.now - @delay
           [k, h[:params], h[:result], h[:stale]]
         end
@@ -418,3 +419,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/bindings'
