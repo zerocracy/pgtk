@@ -193,7 +193,8 @@ class Pgtk::Pool
       t = Txn.new(c, @log)
       t.exec('START TRANSACTION')
       begin
-        yield(t).tap { t.exec('COMMIT') }
+        value = yield(t)
+        t.exec('COMMIT')
       ensure
         if c.transaction_status != PG::Constants::PQTRANS_IDLE
           begin
@@ -203,6 +204,7 @@ class Pgtk::Pool
           end
         end
       end
+      value
     end
   end
 

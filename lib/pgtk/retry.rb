@@ -98,10 +98,18 @@ class Pgtk::Retry
   def exec(sql, *)
     query = sql.is_a?(Array) ? sql.join(' ') : sql
     attempt = 0
+    delivered = false
+    callback =
+      if block_given?
+        lambda do |rows|
+          delivered = true
+          yield(rows)
+        end
+      end
     begin
-      @pool.exec(sql, *)
+      @pool.exec(sql, *, &callback)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
-      raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) if delivered || !query.strip.upcase.start_with?('SELECT')
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)

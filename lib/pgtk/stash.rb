@@ -119,10 +119,12 @@ class Pgtk::Stash
   # @param [Array] params Query parameters
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
-  def exec(query, params = [], result = 0)
+  def exec(query, params = [], result = 0, &)
     pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result)
+      modify(pure, params, result, &)
+    elsif block_given?
+      @pool.exec(pure, params, result, &)
     else
       select(pure, params, result)
     end
@@ -220,33 +222,37 @@ class Pgtk::Stash
 
   def modify(pure, params, result)
     tables = pure.scan(ALTS_RE).flatten
-    tables.uniq!
     affected = (tables + tables.flat_map { |t| @cascades&.fetch(t, []) || [] }).uniq
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
-    begin
-      @pool.exec(pure, params, result).tap do
-        now = Time.now
-        @entrance.with_write_lock do
-          affected.each do |t|
-            @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
-            end
-          end
-        end
+    written = false
+    callback =
+      lambda do |rows|
+        written = true
+        @entrance.with_write_lock { invalidate(affected) }
+        yield(rows)
       end
-    rescue StandardError
+    begin
+      value = @pool.exec(pure, params, result, &(callback if block_given?))
+      written = true
+    ensure
       @entrance.with_write_lock do
         affected.each { |t| @stash[:table_inflight][t] -= 1 }
+        invalidate(affected) if written
       end
-      raise
+    end
+    value
+  end
+
+  def invalidate(tables)
+    now = Time.now
+    tables.each do |t|
+      stamp = [now, @stash[:table_mod][t] || now].max
+      @stash[:table_mod][t] = stamp
+      @stash[:tables][t]&.each do |q|
+        @stash[:queries][q]&.each_value { |entry| entry[:stale] = stamp }
+      end
     end
   end
 
