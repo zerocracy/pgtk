@@ -120,7 +120,12 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure = sql.gsub(/\s+/, ' ').strip
+    if MODS_RE.match?(pure) && (visible = ReadStatement.code(sql))
+      return @pool.exec(sql, params, result) unless ReadStatement.tracked?(visible, sql, READS_RE)
+      return select(sql, params, result)
+    end
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -418,3 +423,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/read_statement'
