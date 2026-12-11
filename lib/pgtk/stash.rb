@@ -120,9 +120,13 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure = sql.gsub(/\s+/, ' ').strip
+    route = SystemCalls.route(sql)
+    if MODS_RE.match?(pure) || route == :modify
       modify(pure, params, result)
+    elsif route == :read
+      @pool.exec(sql, params, result)
     else
       select(pure, params, result)
     end
@@ -418,3 +422,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/system_calls'
