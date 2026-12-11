@@ -341,15 +341,16 @@ class Pgtk::Stash
 
   def capper!
     Concurrent::TimerTask.execute(execution_interval: @capping, executor: @tpool) do
-      loop do
-        break if cached <= @cap
-        @entrance.with_write_lock do
-          @stash[:queries].each_key do |q|
-            m = @stash[:queries][q].values.map { |h| h[:used] }.min
-            next unless m
-            @stash[:queries][q].delete_if { |_, h| h[:used] == m }
-            evict(q) if @stash[:queries][q].empty?
+      @entrance.with_write_lock do
+        excess = cached - @cap
+        next unless excess.positive?
+        entries =
+          @stash[:queries].flat_map do |query, items|
+            items.map { |key, entry| [entry[:used], query, key] }
           end
+        entries.min_by(excess, &:first).each do |_, query, key|
+          @stash[:queries][query].delete(key)
+          evict(query) if @stash[:queries][query].empty?
         end
       end
     end
