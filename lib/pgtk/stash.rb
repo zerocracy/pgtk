@@ -59,8 +59,10 @@ class Pgtk::Stash
   # @param [Float] retirement Interval in seconds between retirement tasks
   # @param [Loog] loog Logger instance
   # @param [Concurrent::ReentrantReadWriteLock] entrance Read-write lock for thread-safe access
+  # @param [Array<String, Symbol>] volatile Unqualified names of tables updated outside this stash
   def initialize(
     pool,
+    volatile: [],
     stash: { queries: {}, tables: {}, table_mod: {}, table_inflight: {} },
     loog: Loog::NULL,
     entrance: Concurrent::ReentrantReadWriteLock.new,
@@ -74,6 +76,7 @@ class Pgtk::Stash
     retirement: 60
   )
     @pool = pool
+    @volatile = Array(volatile).map { |name| name.to_s.dup.freeze }.freeze
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
@@ -120,9 +123,12 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
+    elsif Relations.touch?(sql, @volatile)
+      @pool.exec(sql, params, result)
     else
       select(pure, params, result)
     end
@@ -134,7 +140,7 @@ class Pgtk::Stash
   # @return [Object] The result of the block
   def transaction
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+      yield(Pgtk::Stash.new(t, volatile: @volatile, stash: @stash, loog: @loog, entrance: @entrance))
     end
   end
 
@@ -418,3 +424,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/relations'
