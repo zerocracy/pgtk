@@ -82,8 +82,15 @@ class Pgtk::Spy
   # @param [String] sql The SQL query with params inside (possibly)
   # @return [Array] Result rows
   def exec(sql, *)
-    @block&.call(sql.is_a?(Array) ? sql.join(' ') : sql, Time.now - Time.now)
-    @pool.exec(sql, *)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    completed = false
+    @pool.exec(sql, *).tap { completed = true }
+  ensure
+    begin
+      @block&.call(sql.is_a?(Array) ? sql.join(' ') : sql, Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+    rescue StandardError
+      raise if completed
+    end
   end
 
   # Run a transaction with spying on each SQL query.
