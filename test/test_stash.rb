@@ -600,6 +600,24 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_cached_rows_across_partitions
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE ledger (id integer) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE early PARTITION OF ledger FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE low PARTITION OF early FOR VALUES FROM (0) TO (5)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      root = 'SELECT id FROM ledger ORDER BY id'
+      leaf = 'SELECT id FROM low ORDER BY id'
+      assert_empty(stash.exec(root))
+      stash.exec('INSERT INTO low VALUES (1)')
+      assert_equal([{ 'id' => '1' }], stash.exec(root))
+      assert_equal([{ 'id' => '1' }], stash.exec(leaf))
+      stash.transaction { |tx| tx.exec('INSERT INTO ledger VALUES (2)') }
+      assert_equal(%w[1 2], stash.exec(leaf).map { |row| row.fetch('id') })
+    end
+  end
+
   private
 
   def hammer(stash, count, writers, readers, seconds)
