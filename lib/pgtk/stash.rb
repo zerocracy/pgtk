@@ -253,6 +253,7 @@ class Pgtk::Stash
   def select(pure, params, result)
     key = params.join(SEPARATOR)
     ret = @stash.dig(:queries, pure, key, :ret)
+    return @pool.exec(pure, params, result) if %r{\b(?:nextval|setval|currval|lastval)"?\s*(?:\(|/\*|--)}i.match?(pure)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
