@@ -303,8 +303,8 @@ class Pgtk::Stash
     end
   end
 
-  # Discover ON DELETE CASCADE / ON UPDATE CASCADE foreign keys so that a
-  # modify on the parent table also invalidates cached queries on children.
+  # Discover foreign-key cascades and ordinary view dependencies at startup.
+  # Writes to a source expire cached reads of its dependents, including nested views.
   def cascade!
     direct = Hash.new { |h, k| h[k] = [] }
     @pool.exec(<<~SQL).each { |r| direct[r['parent']] << r['child'] }
@@ -319,6 +319,8 @@ class Pgtk::Stash
       WHERE tc.constraint_type = 'FOREIGN KEY'
         AND (rc.delete_rule = 'CASCADE' OR rc.update_rule = 'CASCADE')
         AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
+      UNION
+      #{File.read(File.join(__dir__, 'stash/view_dependencies.sql'))}
     SQL
     @cascades = direct.keys.to_h { |p| [p, transitive(p, direct, []).uniq] }
   end
