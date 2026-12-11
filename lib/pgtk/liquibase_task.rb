@@ -9,16 +9,15 @@ require 'loog'
 require 'os'
 require 'qbash'
 require 'rake'
-require 'rake/tasklib'
 require 'shellwords'
 require 'yaml'
-require_relative '../pgtk'
+require_relative 'rake_task'
 
 # Liquibase rake task.
 # Author:: Yegor Bugayenko (yegor256@gmail.com)
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
-class Pgtk::LiquibaseTask < Rake::TaskLib
+class Pgtk::LiquibaseTask < Pgtk::RakeTask
   attr_accessor :name, :master, :yaml, :schema, :quiet, :liquibase, :postgresql, :contexts, :docker
 
   # Initialize a new Liquibase task.
@@ -36,7 +35,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     desc('Deploy Liquibase changes to the running PostgreSQL server') unless ::Rake.application.last_description
     task(name, *args) do |_, task_args|
       RakeFileUtils.verbose(true) do
-        yield(*[self, task_args].slice(0, task_block.arity)) if block_given?
+        configure(task_args, &task_block)
         run
       end
     end
