@@ -5,6 +5,7 @@ require 'English'
 # SPDX-License-Identifier: MIT
 
 require 'donce'
+require 'fileutils'
 require 'loog'
 require 'os'
 require 'qbash'
@@ -126,6 +127,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     raise(ArgumentError, 'You set docker to :always, but Docker is not installed') if @docker == :always && !docker
     password = yml['pgsql']['password']
     host = yml.dig('pgsql', 'host')
+    FileUtils.mkdir_p(File.dirname(@schema))
     Dir.chdir(File.dirname(@schema)) do
       File.write(
         @schema,

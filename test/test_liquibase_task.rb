@@ -76,7 +76,7 @@ class TestLiquibaseTask < Pgtk::Test
 
   def test_schema_dump
     Dir.mktmpdir do |dir|
-      schema = File.join(dir, 'schema.sql')
+      schema = File.join(dir, 'reports', 'database', 'schema.sql')
       Pgtk::PgsqlTask.new(:pgsql_schema) do |t|
         t.dir = File.join(dir, 'pgsql')
         t.user = 'user'
