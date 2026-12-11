@@ -345,6 +345,21 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_does_not_cache_now_in_any_spelling
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      [
+        'SELECT NOW()::text AS t FROM book',
+        'SELECT now() AS t FROM book',
+        'SELECT CAST(NOW() AS text) AS t FROM book',
+        'SELECT NOW(), title FROM book',
+        'SELECT title FROM book WHERE created < NOW()'
+      ].each do |q|
+        refute_same(stash.exec(q), stash.exec(q), "#{q.inspect} must not be cached")
+      end
+    end
+  end
+
   def test_dumps_with_spaces_in_query
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
