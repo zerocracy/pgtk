@@ -33,6 +33,11 @@ class TestWire < Pgtk::Test
     end
   end
 
+  def test_names_the_missing_environment_variable
+    name = "PGTK_TEST_URL_#{SecureRandom.hex}"
+    assert_includes(assert_raises(ArgumentError) { Pgtk::Wire::Env.new(name) }.message, name)
+  end
+
   def test_defaults_port_when_missing
     fake_config do |f|
       c = YAML.load_file(f)['pgsql']
