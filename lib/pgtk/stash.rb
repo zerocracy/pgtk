@@ -108,9 +108,11 @@ class Pgtk::Stash
   #
   # @return [String] Multi-line text representation of the current cache state
   def dump
-    @entrance.with_read_lock do
-      body(queries)
-    end
+    report, results =
+      @entrance.with_read_lock do
+        [body(queries), @stash[:queries].values.flat_map { |group| group.values.map { |entry| entry[:ret] } }]
+      end
+    "#{report}\n  #{Payload.bytes(results)} bytes of cached result strings"
   end
 
   # Execute a SQL query with optional caching.
@@ -418,3 +420,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/payload'
