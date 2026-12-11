@@ -247,6 +247,21 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_reports_distinct_queries_and_cached_results
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool, cap: 3, refill: nil, capping: nil, retirement: nil)
+      pool.exec('CREATE TABLE authors (id integer)')
+      query = 'SELECT title FROM book WHERE id = $1'
+      [1, 2].each { |id| stash.exec(query, [id]) }
+      stash.exec('SELECT id FROM authors')
+      stash.exec("INSERT INTO book (title) VALUES ('Notes')")
+      report = stash.dump
+      assert_includes(report, 'Cached query results: 3 (cap 3)')
+      assert_includes(report, '1 stale query in cache (stale results: 2)')
+      assert_includes(report, '1 other query in cache')
+    end
+  end
+
   def test_cache_refills
     interval = 0.2
     fake_pool do |pool|

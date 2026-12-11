@@ -153,6 +153,7 @@ class Pgtk::Stash
   end
 
   def body(list)
+    stale, fresh = list.partition { |row| row[:s].positive? }
     [
       @pool.dump,
       '',
@@ -162,12 +163,12 @@ class Pgtk::Stash
       else
         '  Not launched yet'
       end,
-      "  #{cached} queries cached (#{cached > @cap ? 'above' : 'below'} the cap)",
+      "  Cached query results: #{list.sum { |row| row[:c] }} (cap #{@cap})",
       "  #{@stash[:tables].count} tables in cache",
-      "  #{list.sum { |a| a[:s] }} stale queries in cache:",
-      stale(list),
-      "  #{list.count { |a| a[:s].zero? }} other queries in cache:",
-      fresh(list)
+      "#{caption(stale, 'stale')} (stale results: #{stale.sum { |row| row[:s] }}):",
+      samples(stale, 8),
+      "#{caption(fresh, 'other')}:",
+      samples(fresh, 16)
     ].join("\n")
   end
 
@@ -206,16 +207,13 @@ class Pgtk::Stash
     ].join
   end
 
-  def stale(list)
-    items = list.select { |a| a[:s].positive? }.sort_by { -_1[:p] }.take(8)
-    items.map! { |a| "    #{a[:c]}/#{a[:p]}p/#{a[:s]}s/#{a[:u].ago}: #{a[:q]}" }
-    items
+  def caption(groups, kind)
+    "  #{groups.size} #{kind} #{groups.size == 1 ? 'query' : 'queries'} in cache"
   end
 
-  def fresh(list)
-    items = list.select { |a| a[:s].zero? }.sort_by { -_1[:p] }.take(16)
+  def samples(list, limit)
+    items = list.sort_by { -_1[:p] }.take(limit)
     items.map! { |a| "    #{a[:c]}/#{a[:p]}p/#{a[:s]}s/#{a[:u].ago}: #{a[:q]}" }
-    items
   end
 
   def modify(pure, params, result)
