@@ -56,6 +56,38 @@ class TestRetry < Pgtk::Test
     end
   end
 
+  def test_does_not_retry_a_broken_select
+    counter = 0
+    stub = Object.new
+    stub.define_singleton_method(:exec) do |_sql, *_args|
+      counter += 1
+      raise(PG::UndefinedTable, 'relation "missing_table" does not exist')
+    end
+    assert_raises(PG::UndefinedTable) do
+      Pgtk::Retry.new(stub, attempts: 3).exec('SELECT * FROM missing_table')
+    end
+    assert_equal(1, counter, 'a missing table is not going to appear on the second attempt')
+  end
+
+  def test_preserves_sqlstate_of_a_failed_select
+    fake_pool do |pool|
+      calls = []
+      execute = pool.method(:exec)
+      record =
+        lambda do |sql|
+          calls << sql
+          execute.call(sql)
+        end
+      pool.stub(:exec, record) do
+        sql = 'SELECT 1 / 0'
+        error = assert_raises(PG::DivisionByZero) { Pgtk::Retry.new(pool, attempts: 3).exec(sql) }
+        assert_equal(PG::PGRES_FATAL_ERROR, error.result.result_status)
+        assert_equal('22012', error.result.error_field(PG::Result::PG_DIAG_SQLSTATE))
+        assert_equal([sql], calls)
+      end
+    end
+  end
+
   def test_fails_after_max_attempts
     fake_pool do |_pool|
       stub = Object.new
