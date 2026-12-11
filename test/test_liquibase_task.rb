@@ -28,13 +28,17 @@ class TestLiquibaseTask < Pgtk::Test
       Rake::Task['pgsql2'].invoke
       Pgtk::LiquibaseTask.new(:liquibase2) do |t|
         t.master = File.join(__dir__, '../test-resources/master.xml')
-        t.yaml = ['file-is-absent', File.join(dir, 'cfg.yml'), 'another']
+        t.yaml = ['file-is-absent', dir, File.join(dir, 'cfg.yml'), 'another']
         t.quiet = true
         t.postgresql = '42.7.0'
         t.liquibase = '3.2.2'
         t.contexts = '!test'
       end
       Rake::Task['liquibase2'].invoke
+      config = YAML.load_file(File.join(dir, 'cfg.yml')).fetch('pgsql')
+      PG.connect(config.except('url')) do |conn|
+        assert_equal('book', conn.exec("SELECT to_regclass('public.book')").getvalue(0, 0))
+      end
     end
   end
 
