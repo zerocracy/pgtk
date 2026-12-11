@@ -52,8 +52,13 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
         "logicalFilePath #{path.inspect} does not equal the xml file name #{File.basename(file).inspect}"
       )
     end
-    doc.xpath('databaseChangeLog/changeSet').each do |node|
+    sets = doc.xpath('databaseChangeLog/changeSet')
+    sets.each do |node|
       verify(errors, file, node, path)
+    end
+    sets.group_by { |node| [node['id'], node['author']] }.each do |(id, author), group|
+      next if group.one? || id.to_s.empty? || author.to_s.empty?
+      (errors[file] ||= []) << "Duplicate changeSet #{id.inspect} by #{author.inspect}"
     end
   end
 
