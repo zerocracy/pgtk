@@ -321,6 +321,40 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_each_dropped_table
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE obsolete_a (n int)')
+      pool.exec('CREATE TABLE obsolete_b (n int)')
+      pool.exec('CREATE TABLE "old, reports" (n int)')
+      stash = Pgtk::Stash.new(pool)
+      reads = %w[obsolete_a obsolete_b].map { |table| "SELECT count(*) FROM #{table}" }
+      reads.each { |query| stash.exec(query) }
+      stash.exec('SELECT count(*) FROM book').then do |fresh|
+        stash.exec(
+          'drop table IF /* optional */ EXISTS obsolete_a, "old, reports", ' \
+          '/* outer /* nested */ , book */ public."obsolete_b" RESTRICT;'
+        )
+        reads.each { |query| assert_raises(PG::UndefinedTable) { stash.exec(query) } }
+        assert_same(fresh, stash.exec('SELECT count(*) FROM book'))
+      end
+    end
+  end
+
+  def test_drops_qualified_tables_after_comments
+    fake_pool do |pool|
+      db = pool.exec('SELECT quote_ident(current_database()) AS name').first.fetch('name')
+      stash = Pgtk::Stash.new(pool)
+      ["-- DROP TABLE other\n", '/* leading /* nested */ comment */ '].each_with_index do |comment, index|
+        names = ["drop_#{index}_first", "drop_#{index}_second"]
+        reads = names.map { |name| "SELECT count(*) FROM #{name}" }
+        names.each { |name| pool.exec("CREATE TABLE #{name} (n int)") }
+        reads.each { |query| stash.exec(query) }
+        stash.exec("#{comment}DROP TABLE #{db}.public.#{names.first}, -- keep the next line\n#{names.last}")
+        reads.each { |query| assert_raises(PG::UndefinedTable) { stash.exec(query) } }
+      end
+    end
+  end
+
   def test_retiree_prunes_tables_index
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool, retire: 0.1, retirement: 0.1, refill: nil, capping: nil)
