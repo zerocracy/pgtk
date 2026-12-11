@@ -183,20 +183,19 @@ end
 ```
 
 To make your PostgreSQL database visible in your unit tests, I would
-recommend you create a method `test_pgsql` in your `test__helper.rb` file
-(which is `required` in all unit tests) and implement it like this:
+recommend you define a `pgsql` helper in your `test__helper.rb` file,
+which you require from your tests. It starts one pool and returns that pool
+whenever a test calls `pgsql`:
 
 ```ruby
-require 'yaml'
 require 'minitest/autorun'
 require 'pgtk/pool'
 module Minitest
   class Test
-    def test_pgsql
+    def pgsql
       @@test_pgsql ||= Pgtk::Pool.new(
         Pgtk::Wire::Yaml.new('target/pgsql-config.yml')
-      )
-      @@test_pgsql.start!
+      ).tap(&:start!)
     end
   end
 end
