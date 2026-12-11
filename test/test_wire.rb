@@ -14,6 +14,23 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestWire < Pgtk::Test
+  def test_url_components
+    opts = parameters('postgres://user+tag:part:two%2Fend@[::1]/a+b%20c?application_name=from+url')
+    assert_equal('::1', opts[:host])
+    assert_equal('a+b c', opts[:dbname])
+    assert_equal('user+tag', opts[:user])
+    assert_equal('part:two/end', opts[:password])
+    assert_equal('from url', opts[:application_name])
+  end
+
+  def test_url_defaults
+    opts = parameters('postgres://localhost/sample?application_name=from_url', application_name: 'explicit')
+    assert_nil(opts[:user])
+    assert_nil(opts[:password])
+    assert_equal(5432, opts[:port])
+    assert_equal('explicit', opts[:application_name])
+  end
+
   def test_connects
     fake_config do |f|
       refute_nil(Pgtk::Wire::Yaml.new(f).connection)
@@ -99,5 +116,17 @@ class TestWire < Pgtk::Test
         'explicit kwargs must override URL query options on conflict'
       )
     end
+  end
+
+  private
+
+  def parameters(url, **opts)
+    key = "PGTK_URL_#{SecureRandom.hex(8)}"
+    ENV[key] = url
+    PG.stub(:connect, ->(**values) { values }) do
+      Pgtk::Wire::Env.new(key, **opts).connection
+    end
+  ensure
+    ENV.delete(key)
   end
 end
