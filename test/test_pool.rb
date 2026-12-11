@@ -174,6 +174,31 @@ class TestPool < Pgtk::Test
     end
   end
 
+  def test_reports_aborted_commit
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE reports (id INTEGER PRIMARY KEY)')
+      assert_raises(PG::InFailedSqlTransaction) do
+        pool.transaction do |t|
+          t.exec('INSERT INTO reports VALUES (5)')
+          assert_raises(PG::UniqueViolation) { t.exec('INSERT INTO reports VALUES (5)') }
+          :saved
+        end
+      end
+      assert_empty(pool.exec('SELECT id FROM reports'))
+      assert_equal(
+        :saved,
+        pool.transaction do |t|
+          t.exec('INSERT INTO reports VALUES (5)')
+          t.exec('SAVEPOINT optional')
+          assert_raises(PG::UniqueViolation) { t.exec('INSERT INTO reports VALUES (5)') }
+          t.exec('ROLLBACK TO SAVEPOINT optional')
+          :saved
+        end
+      )
+      assert_equal('5', pool.exec('SELECT id FROM reports').first['id'])
+    end
+  end
+
   def test_reconnects_on_pg_error
     fake_pool do |pool|
       assert_raises(PG::UndefinedTable) do
