@@ -37,7 +37,10 @@ class Pgtk::Stash
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
 
-  READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
+  ONLY_PREFIX = "\\s*\\(?\\s*(?:#{IDENT}\\s*\\.\\s*)*".freeze
+  READS_RE = Regexp.new("(?<=^|\\s)(?i:FROM|JOIN)\\s+(?:(?i:ONLY)\\b#{ONLY_PREFIX})?(#{IDENT})(?!\\s*\\.)(?=[\\s;)]|$)")
+  UNTRACKED_ONLY = Regexp.new("(?i:\\b(?:FROM|JOIN)\\s+ONLY)\\b(?!#{ONLY_PREFIX}#{IDENT}(?!\\s*\\.)(?=[\\s;)]|$))")
+  private_constant :ONLY_PREFIX, :UNTRACKED_ONLY
 
   SEPARATOR = ' --%*@#~($-- '
 
@@ -123,6 +126,8 @@ class Pgtk::Stash
     pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
+    elsif UNTRACKED_ONLY.match?(pure)
+      @pool.exec(query, params, result)
     else
       select(pure, params, result)
     end
