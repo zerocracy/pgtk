@@ -167,6 +167,22 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_the_target_of_an_only_write
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE titles (id integer)')
+      pool.exec('CREATE TABLE special_titles () INHERITS (titles)')
+      pool.exec('INSERT INTO titles VALUES (1)')
+      pool.exec('INSERT INTO special_titles VALUES (2)')
+      query = 'SELECT id FROM titles ORDER BY id'
+      [['UPDATE ONLY titles SET id = 3', %w[2 3]], ['DELETE FROM ONLY (titles)', ['2']]].each do |sql, ids|
+        stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+        refute_equal(ids, stash.exec(query).map { |row| row.fetch('id') })
+        stash.exec(sql)
+        assert_equal(ids, stash.exec(query).map { |row| row.fetch('id') })
+      end
+    end
+  end
+
   def test_version
     fake_pool do |pool|
       assert_match(/^\d+\.\d+/, Pgtk::Stash.new(pool).version)
