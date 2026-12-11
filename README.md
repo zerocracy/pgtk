@@ -170,15 +170,15 @@ on conflict.
 Now you can fetch some data from the DB:
 
 ```ruby
-name = pgsql.exec('SELECT name FROM user WHERE id = $1', [id])[0]['name']
+name = pgsql.exec('SELECT name FROM users WHERE id = $1', [id])[0]['name']
 ```
 
 You may also use it when you need to run a transaction:
 
 ```ruby
 pgsql.transaction do |t|
-  t.exec('DELETE FROM user WHERE id = $1', [id])
-  t.exec('INSERT INTO user (name, phone) VALUES ($1, $2)', [name, phone])
+  t.exec('DELETE FROM users WHERE id = $1', [id])
+  t.exec('INSERT INTO users (name, phone) VALUES ($1, $2)', [name, phone])
 end
 ```
 
