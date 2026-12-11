@@ -87,12 +87,17 @@ class Pgtk::Pool
   #
   # @return [String] Summary of inner state
   def dump
+    rows =
+      @pool.map do |conn|
+        @version ||= advertised(conn)
+        info(conn)
+      end
     [
       'Pgtk::Pool',
       "  Pgtk version: #{Pgtk::VERSION}",
-      "  PgSQL version: #{version}",
-      "  #{@pool.size} connections:",
-      @pool.map { |conn| info(conn) }
+      "  PgSQL version: #{@version || 'unknown'}",
+      "  #{rows.size} connections:",
+      rows
     ].flatten.join("\n")
   end
 
@@ -255,6 +260,13 @@ class Pgtk::Pool
     rescue StandardError => e
       "validation failed after #{last.ago} idle: #{e.message.strip}"
     end
+  end
+
+  # libpq keeps the negotiated version locally, including on a busy connection.
+  def advertised(conn)
+    conn.parameter_status('server_version').to_s.split.first
+  rescue PG::Error
+    nil
   end
 
   def info(conn)
