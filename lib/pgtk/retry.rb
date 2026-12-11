@@ -116,6 +116,11 @@ class Pgtk::Retry
   def transaction(&)
     @pool.transaction(&)
   end
+
+  # A borrowed session, like a transaction, must not replay the caller's block.
+  def session(**, &)
+    @pool.session(**, &)
+  end
 end
 
 require_relative 'retry/exhausted'

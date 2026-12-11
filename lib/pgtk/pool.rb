@@ -206,6 +206,35 @@ class Pgtk::Pool
     end
   end
 
+  # Run on one checked-out connection without starting a transaction. When
+  # supplied, statement_timeout is in milliseconds and applies to the block.
+  def session(statement_timeout: nil)
+    failure = nil
+    begin
+      value =
+        connect do |conn|
+          bound = Txn.new(conn, @log)
+          next yield(bound) if statement_timeout.nil?
+          previous = bound.exec('SHOW statement_timeout').first.fetch('statement_timeout')
+          setting = "SELECT pg_catalog.set_config('statement_timeout', $1, false)"
+          bound.exec(setting, [statement_timeout.to_s])
+          begin
+            yield(bound)
+          rescue StandardError => e
+            failure = e
+          ensure
+            bound.exec('ROLLBACK') if [PG::Constants::PQTRANS_INTRANS, PG::Constants::PQTRANS_INERROR].include?(conn.transaction_status)
+            bound.exec(setting, [previous])
+          end
+        end
+    rescue StandardError
+      raise(failure) if failure
+      raise
+    end
+    raise(failure) if failure
+    value
+  end
+
   private
 
   def connect

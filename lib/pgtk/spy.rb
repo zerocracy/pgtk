@@ -95,4 +95,9 @@ class Pgtk::Spy
       yield(Pgtk::Spy.new(t, &@block))
     end
   end
+
+  # Observe queries run on one borrowed autocommit connection.
+  def session(**settings)
+    @pool.session(**settings) { |bound| yield(Pgtk::Spy.new(bound, &@block)) }
+  end
 end

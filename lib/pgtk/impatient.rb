@@ -63,10 +63,13 @@ class Pgtk::Impatient
   # @param [Pgtk::Pool] pool The pool to decorate
   # @param [Integer] timeout Timeout in seconds for each SQL query
   # @param [Array<Regex>] off List of regex to exclude queries from checking
-  def initialize(pool, timeout, *off)
+  # @param [Numeric, nil] default Optional timeout in seconds for excluded statements.
+  #   Zero disables the current server deadline for the duration of the statement.
+  def initialize(pool, timeout, *off, default: nil)
     @pool = pool
     @timeout = timeout
     @off = off
+    @fallback = Fallback.new(default) unless default.nil?
   end
 
   # Start a new connection pool with the given arguments.
@@ -104,9 +107,12 @@ class Pgtk::Impatient
   # @param [Array] args List of arguments
   # @return [Array] Result rows
   # @raise [TooSlow] If the query takes too long
-  def exec(query, *args)
+  def exec(query, *args, &)
     sql = query.is_a?(Array) ? query.join(' ') : query
-    return @pool.exec(sql, *args) if @off.any? { |re| re.match?(sql) }
+    if @off.any? { |re| re.match?(sql) }
+      return @fallback.exec(@pool, sql, *args, &) if @fallback
+      return @pool.exec(sql, *args, &)
+    end
     start = Time.now
     ms = [Integer(@timeout * 1000), 1].max
     begin
@@ -144,6 +150,12 @@ class Pgtk::Impatient
       yield(t)
     end
   end
+
+  # Borrow the underlying autocommit session for a scoped operation.
+  def session(**, &)
+    @pool.session(**, &)
+  end
 end
 
+require_relative 'impatient/fallback'
 require_relative 'impatient/too_slow'
