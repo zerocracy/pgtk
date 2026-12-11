@@ -94,7 +94,9 @@ class TestLiquibaseTask < Pgtk::Test
         t.schema = schema
         t.quiet = true
       end
-      Rake::Task['liquibase_schema'].invoke
+      Dir.chdir(dir) do
+        Thread.new { Rake::Task['liquibase_schema'].invoke }.value
+      end
       assert_path_exists(schema)
       assert_match('CREATE TABLE public.book', File.read(schema))
     end
