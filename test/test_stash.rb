@@ -159,6 +159,20 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_subquery_reads
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE students (id INTEGER)')
+      pool.exec('CREATE TABLE selected (id INTEGER)')
+      pool.exec('INSERT INTO students VALUES (3), (8)')
+      pool.exec('INSERT INTO selected VALUES (3)')
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT id FROM students WHERE id IN (SELECT id FROM selected) ORDER BY id'
+      assert_equal(['3'], stash.exec(query).map { |row| row['id'] })
+      stash.exec('INSERT INTO selected VALUES (8)')
+      assert_equal(%w[3 8], stash.exec(query).map { |row| row['id'] })
+    end
+  end
+
   def test_raise_no_tables_error
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
