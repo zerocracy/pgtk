@@ -132,10 +132,8 @@ class Pgtk::Stash
   #
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
-  def transaction
-    @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
-    end
+  def transaction(&)
+    Txn.run(@pool, @stash, @loog, @entrance, &)
   end
 
   private
@@ -146,7 +144,7 @@ class Pgtk::Stash
         q: q.dup,
         c: kk.values.count,
         p: kk.values.sum { |vv| vv[:popularity] },
-        s: kk.values.count { |vv| vv[:stale] },
+        s: kk.values.count { |vv| Txn.stale(vv, @stash) },
         u: kk.values.map { |vv| vv[:used] }.max || Time.now
       }
     end
@@ -252,31 +250,35 @@ class Pgtk::Stash
 
   def select(pure, params, result)
     key = params.join(SEPARATOR)
-    ret = @stash.dig(:queries, pure, key, :ret)
-    if ret.nil? || @stash.dig(:queries, pure, key, :stale)
+    generation = @stash[:table_mod][:transaction]
+    entry = @stash.dig(:queries, pure, key)
+    ret = entry&.dig(:ret)
+    if ret.nil? || entry[:stale] || entry[:generation] != generation
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }.merge(transaction: generation)
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
-    bump(pure, key) if @stash.dig(:queries, pure, key)
+    bump(pure, key, generation)
     ret
   end
 
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
     @entrance.with_write_lock do
+      generation = marks.delete(:transaction)
+      next unless generation == @stash[:table_mod][:transaction]
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
         @stash[:tables][t].append(pure).uniq!
       end
       @stash[:queries][pure] ||= {}
       existing = @stash[:queries][pure][key]
-      stillborn = tables.any? { |t| (cur = @stash[:table_mod][t]) && cur != marks[t] }
-      entry = { ret:, params:, result:, used: Time.now }
+      stillborn = marks.any? { |t, mark| @stash[:table_mod][t] != mark }
+      entry = { ret:, params:, result:, generation:, used: Time.now, popularity: 0 }
       entry[:stale] =
-        if existing && existing[:stale]
+        if existing && existing[:generation] == generation && existing[:stale]
           existing[:stale]
         elsif stillborn
           Time.now
@@ -286,11 +288,12 @@ class Pgtk::Stash
     end
   end
 
-  def bump(pure, key)
+  def bump(pure, key, generation)
     @entrance.with_write_lock do
-      @stash[:queries][pure][key][:popularity] ||= 0
-      @stash[:queries][pure][key][:popularity] += 1
-      @stash[:queries][pure][key][:used] = Time.now
+      entry = @stash.dig(:queries, pure, key)
+      next unless entry && entry[:generation] == generation && generation == @stash[:table_mod][:transaction]
+      entry[:popularity] = (entry[:popularity] || 0) + 1
+      entry[:used] = Time.now
     end
   end
 
@@ -382,7 +385,7 @@ class Pgtk::Stash
     qq =
       @entrance.with_write_lock do
         @stash[:queries]
-          .map { |k, v| [k, v.values.sum { |vv| vv[:popularity] }, v.values.any? { |vv| vv[:stale] }] }
+          .map { |k, v| [k, v.values.sum { |vv| vv[:popularity] }, v.values.any? { |vv| Txn.stale(vv, @stash) }] }
       end
     qq.select { _1[2] }.sort_by { -_1[1] }.map { _1[0] }
   end
@@ -393,11 +396,11 @@ class Pgtk::Stash
     pinned = nil
     snapshot =
       @entrance.with_read_lock do
-        pinned = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+        pinned = (tables + [:transaction]).to_h { |t| [t, @stash[:table_mod][t]] }
         @stash[:queries][query]&.filter_map do |k, h|
-          next unless h[:stale]
-          next if h[:stale] > Time.now - @delay
-          [k, h[:params], h[:result], h[:stale]]
+          mark = Txn.stale(h, @stash)
+          next unless mark && mark <= Time.now - @delay
+          [k, h[:params], h[:result], mark]
         end
       end
     return unless snapshot
@@ -408,13 +411,16 @@ class Pgtk::Stash
         @entrance.with_write_lock do
           h = @stash[:queries][query]&.dig(k)
           next unless h
-          next unless h[:stale] == mark
+          next unless Txn.stale(h, @stash) == mark
           next if pinned.any? { |t, m| @stash[:table_mod][t] != m }
           next if tables.any? { |t| (@stash[:table_inflight][t] || 0).positive? }
           h[:ret] = ret
+          h[:generation] = pinned[:transaction]
           h.delete(:stale)
         end
       end
     end
   end
 end
+
+require_relative 'stash/txn'
