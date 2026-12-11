@@ -53,7 +53,7 @@ class TestLiquibaseTask < Pgtk::Test
         t.master = File.join(__dir__, '../test-resources/master.xml')
         t.yaml = File.join(dir, 'xxx.yml')
         t.postgresql = '42.7.15'
-        t.liquibase = '5.0.4'
+        t.liquibase = '5.0.5'
         t.quiet = true
       end
       Rake::Task['liquibase'].invoke
