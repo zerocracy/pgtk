@@ -7,7 +7,7 @@ require_relative '../../pgtk'
 
 class Pgtk::Impatient; end
 
-# Raised by Pgtk::Impatient#exec when the query takes longer than the
+# Raised by Pgtk::Impatient when a database statement takes longer than the
 # configured timeout. The deadline is enforced server-side via
 # +SET LOCAL statement_timeout+, so the underlying +PG::QueryCanceled+
 # is translated into this error for the caller.
