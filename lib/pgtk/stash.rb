@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/cascading_truncate'
 
 # Database query cache implementation.
 #
@@ -29,6 +30,8 @@ require_relative '../pgtk'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Stash
+  include CascadingTruncate
+
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
   MODS_RE = Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)")
 
@@ -119,22 +122,15 @@ class Pgtk::Stash
   # @param [Array] params Query parameters
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
-  def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+  def exec(query, params = [], result = 0, &)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    return truncate(sql, params, result, &) if truncating?(sql)
+    return @pool.exec(sql, params, result, &) if @truncated
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
       select(pure, params, result)
-    end
-  end
-
-  # Execute a database transaction.
-  #
-  # @yield [Pgtk::Stash] A stash connected to the transaction
-  # @return [Object] The result of the block
-  def transaction
-    @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
     end
   end
 
@@ -237,6 +233,7 @@ class Pgtk::Stash
             @stash[:tables][t]&.each do |q|
               @stash[:queries][q]&.each_key do |key|
                 @stash[:queries][q][key][:stale] = stamp
+                @stash[:queries][q][key].delete(:truncated)
               end
             end
           end
@@ -257,6 +254,7 @@ class Pgtk::Stash
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      marks[:truncation] = @stash[:table_mod][:truncation]
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -267,6 +265,7 @@ class Pgtk::Stash
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
     @entrance.with_write_lock do
+      return if marks[:truncation] != @stash[:table_mod][:truncation]
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
         @stash[:tables][t].append(pure).uniq!
@@ -276,7 +275,7 @@ class Pgtk::Stash
       stillborn = tables.any? { |t| (cur = @stash[:table_mod][t]) && cur != marks[t] }
       entry = { ret:, params:, result:, used: Time.now }
       entry[:stale] =
-        if existing && existing[:stale]
+        if existing && existing[:stale] && !existing[:truncated]
           existing[:stale]
         elsif stillborn
           Time.now
@@ -394,6 +393,7 @@ class Pgtk::Stash
     snapshot =
       @entrance.with_read_lock do
         pinned = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+        pinned[:truncation] = @stash[:table_mod][:truncation]
         @stash[:queries][query]&.filter_map do |k, h|
           next unless h[:stale]
           next if h[:stale] > Time.now - @delay
@@ -413,6 +413,7 @@ class Pgtk::Stash
           next if tables.any? { |t| (@stash[:table_inflight][t] || 0).positive? }
           h[:ret] = ret
           h.delete(:stale)
+          h.delete(:truncated)
         end
       end
     end
