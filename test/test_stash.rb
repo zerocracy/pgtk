@@ -167,6 +167,39 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_caches_table_commands
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE titles (id integer)')
+      pool.exec('CREATE TABLE more_titles (id integer)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      queries = [
+        'TABLE titles UNION ALL TABLE more_titles ORDER BY id',
+        'TABLE titles UNION ALL (TABLE more_titles) ORDER BY id',
+        'SELECT id FROM titles UNION ALL (TABLE more_titles) ORDER BY id'
+      ]
+      queries.each { |query| assert_empty(stash.exec(query)) }
+      stash.exec('INSERT INTO more_titles VALUES (2)')
+      queries.each { |query| assert_equal([{ 'id' => '2' }], stash.exec(query)) }
+      assert_empty(stash.exec('TABLE titles'))
+      stash.exec('INSERT INTO titles VALUES (1)')
+      assert_equal([{ 'id' => '1' }], stash.exec('TABLE titles'))
+      assert_equal([{ 'id' => '1' }], stash.exec('TABLE titles FOR SHARE'))
+      pool.exec('DELETE FROM titles')
+      assert_empty(stash.exec('TABLE titles FOR SHARE'))
+    end
+  end
+
+  def test_executes_repeated_table_comments
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      comment = "COMMENT ON TABLE book IS 'Reviewed'"
+      stash.exec(comment)
+      pool.exec('COMMENT ON TABLE book IS NULL')
+      stash.exec(comment)
+      assert_equal('Reviewed', pool.exec("SELECT obj_description('book'::regclass) AS note").first.fetch('note'))
+    end
+  end
+
   def test_version
     fake_pool do |pool|
       assert_match(/^\d+\.\d+/, Pgtk::Stash.new(pool).version)
