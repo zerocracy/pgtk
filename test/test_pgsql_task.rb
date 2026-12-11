@@ -55,11 +55,16 @@ class TestPgsqlTask < Pgtk::Test
       end
     Dir.mktmpdir do |dir|
       task.dir = dir
-      task.stub(:qbash, '') do
+      command =
+        lambda do |*args, **_options|
+          assert_equal(2, attempts.size) if args.first == 'createdb'
+          ''
+        end
+      task.stub(:qbash, command) do
         task.stub(:at_exit, ->(&block) {}) do
           Process.stub(:spawn, 123) do
-            WaitUtil.stub(:wait_for_service, true) do
-              PG.stub(:connect, connect) do
+            PG.stub(:connect, connect) do
+              WaitUtil.stub(:wait_for_service, nil) do
                 assert_equal(123, task.__send__(:localize, dir, nil, 54_321))
               end
             end
