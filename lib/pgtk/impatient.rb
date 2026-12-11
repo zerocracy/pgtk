@@ -115,10 +115,11 @@ class Pgtk::Impatient
         t.exec(sql, *args)
       end
     rescue PG::QueryCanceled
+      count = (args.first || []).size
       raise(
         TooSlow, [
           'SQL query',
-          ("with #{args.count} argument#{'s' if args.count > 1}" unless args.empty?),
+          ("with #{count} argument#{'s' if count > 1}" if count.positive?),
           'was terminated after',
           start.ago,
           'of waiting:',
