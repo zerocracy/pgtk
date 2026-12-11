@@ -87,15 +87,18 @@ class Pgtk::Stash
     @capping = capping
     @retire = retire
     @retirement = retirement
+    @startup = Mutex.new
   end
 
   # Start the connection pool and launch background cache management tasks.
   #
   # @return [void]
   def start!
-    @pool.start!
-    cascade!
-    launch!
+    @startup.synchronize do
+      @pool.start!
+      cascade!
+      launch!
+    end
   end
 
   # Get the PostgreSQL server version.
@@ -333,10 +336,10 @@ class Pgtk::Stash
   #
   # @return [nil]
   def launch!
-    @tpool = Concurrent::FixedThreadPool.new(@threads)
-    capper! if @capping
-    retiree! if @retirement
-    refiller! if @refill
+    @tpool ||= Concurrent::FixedThreadPool.new(@threads)
+    @capper ||= capper! if @capping
+    @retiree ||= retiree! if @retirement
+    @refiller ||= refiller! if @refill
   end
 
   def capper!

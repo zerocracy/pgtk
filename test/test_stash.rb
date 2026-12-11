@@ -196,6 +196,25 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_launches_maintenance_tasks_once
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool, capping: 80, retirement: 90, refill: 100)
+      intervals = []
+      timer =
+        lambda do |execution_interval:, **_opts|
+          intervals << execution_interval
+          raise(RuntimeError, 'interrupted startup') if intervals == [80, 90]
+          Object.new
+        end
+      Concurrent::TimerTask.stub(:execute, timer) do
+        assert_raises(RuntimeError) { stash.start! }
+        stash.start!
+        stash.start!
+      end
+      assert_equal([80, 90, 90, 100], intervals)
+    end
+  end
+
   def test_dump_empty_inner_state
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
