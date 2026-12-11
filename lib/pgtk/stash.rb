@@ -251,6 +251,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if Volatile.match?(pure)
     key = params.join(SEPARATOR)
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
@@ -418,3 +419,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/volatile'
