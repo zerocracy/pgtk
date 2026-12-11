@@ -73,6 +73,7 @@ class Pgtk::Pool
     @idle = idle
     @log = log
     @pool = IterableQueue.new(max, timeout)
+    @lock = Mutex.new
     @started = false
   end
 
@@ -103,6 +104,10 @@ class Pgtk::Pool
   # open at the same time. For example, Heroku free PostgreSQL database
   # allows only one connection open.
   def start!
+    @lock.synchronize { warmup! }
+  end
+
+  def warmup!
     return if @started
     @max.times do
       @pool.push(@wire.connection)
@@ -118,6 +123,8 @@ class Pgtk::Pool
     @started = true
     @log.debug("PostgreSQL pool started with #{@max} connections")
   end
+
+  private :warmup!
 
   # Make a query and return the result as an array of hashes. For example,
   # in order to fetch the list of all books belonging to the user:
