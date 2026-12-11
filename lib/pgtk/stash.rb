@@ -48,6 +48,7 @@ class Pgtk::Stash
   # Set any of the intervals to nil to disable the cron.
   #
   # @param [Object] pool The underlying connection pool
+  # @param [Boolean] copy Return independent copies of cached PostgreSQL rows
   # @param [Hash] stash Internal cache structure
   # @param [Float] refill Interval in seconds between background refill tasks
   # @param [Float] delay A pause in seconds before making a refill
@@ -61,6 +62,7 @@ class Pgtk::Stash
   # @param [Concurrent::ReentrantReadWriteLock] entrance Read-write lock for thread-safe access
   def initialize(
     pool,
+    copy: false,
     stash: { queries: {}, tables: {}, table_mod: {}, table_inflight: {} },
     loog: Loog::NULL,
     entrance: Concurrent::ReentrantReadWriteLock.new,
@@ -74,6 +76,7 @@ class Pgtk::Stash
     retirement: 60
   )
     @pool = pool
+    @copy = copy
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
@@ -134,7 +137,7 @@ class Pgtk::Stash
   # @return [Object] The result of the block
   def transaction
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+      yield(Pgtk::Stash.new(t, copy: @copy, stash: @stash, loog: @loog, entrance: @entrance))
     end
   end
 
@@ -261,7 +264,7 @@ class Pgtk::Stash
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
-    ret
+    @copy ? Rows.copy(ret) : ret
   end
 
   def cache(pure, key, params, result, ret, tables, marks)
@@ -418,3 +421,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/rows'
