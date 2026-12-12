@@ -24,11 +24,14 @@ you need to have
 [PostgreSQL](https://www.postgresql.org/),
 [Java 8+](https://java.com/en/download/), and
 [Maven 3.2+](https://maven.apache.org/) installed.
-In Ubuntu 16+ this should be enough:
+On Ubuntu 24.04 LTS, install the PostgreSQL tools, generate the locale used by
+the local Rake task, and add the server tools to your shell's search path:
 
 ```bash
-sudo apt-get install -y postgresql-10 postgresql-client-10
-sudo apt-get install -y default-jre maven
+sudo apt-get update
+sudo apt-get install -y postgresql postgresql-client libpq-dev locales default-jre maven
+sudo locale-gen en_US.UTF-8
+export PATH="$(pg_config --bindir):$PATH"
 ```
 
 Then, add this to your [Gemfile](https://bundler.io/gemfile.html):
