@@ -12,6 +12,7 @@ require 'rake/tasklib'
 require 'random-port'
 require 'securerandom'
 require 'shellwords'
+require 'socket'
 require 'tempfile'
 require 'waitutil'
 require 'yaml'
@@ -56,8 +57,8 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     home = File.expand_path(@dir)
     FileUtils.rm_rf(home) if @fresh
     raise(ArgumentError, "Directory/file #{home} is present, use fresh=true") if File.exist?(home)
-    port = acquire
-    launch(local, home, @quiet ? nil : $stdout, port).then do |place|
+    acquire do |port|
+      place = launch(local, home, @quiet ? nil : $stdout, port)
       save(port)
       unless @quiet
         puts("PostgreSQL has been started #{place}, port #{port}")
@@ -75,15 +76,41 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
   end
 
+  # An automatically chosen TCP port must remain available for PostgreSQL to bind.
+  # Hold the corresponding loopback UDP port until startup to coordinate Rake processes.
   def acquire
-    port = @port
-    if port.nil?
-      port = RandomPort::Pool::SINGLETON.acquire
-      puts("Random TCP port #{port} is used for PostgreSQL server") unless @quiet
-    else
-      puts("Required TCP port #{port} is used for PostgreSQL server") unless @quiet
+    unless @port.nil?
+      puts("Required TCP port #{@port} is used for PostgreSQL server") unless @quiet
+      return yield(@port)
     end
-    port
+    pool = RandomPort::Pool::SINGLETON
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 4
+    loop do
+      UDPSocket.open do |marker|
+        port = pool.acquire
+        begin
+          marker.bind('127.0.0.1', port)
+          TCPServer.new('0.0.0.0', port).close
+          probe(port)
+        rescue SystemCallError => e
+          pool.release(port)
+          raise unless e.is_a?(Errno::EADDRINUSE)
+          if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+            raise(RandomPort::Pool::Timeout, 'No automatic PostgreSQL port could be reserved for startup')
+          end
+          next
+        end
+        puts("Random TCP port #{port} is used for PostgreSQL server") unless @quiet
+        return yield(port)
+      end
+    end
+  end
+
+  # A host with IPv6 enabled may already have a PostgreSQL listener on another address.
+  def probe(port)
+    TCPServer.new('::', port).close
+  rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL, Errno::EPROTONOSUPPORT
+    nil
   end
 
   def launch(local, home, stdout, port)

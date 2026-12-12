@@ -96,6 +96,43 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_reserves_ports_across_independent_pools
+    task = Pgtk::PgsqlTask.new(:port_reservations)
+    task.quiet = true
+    ports = []
+    task.__send__(:acquire) do |first|
+      ports << first
+      RandomPort::Pool.stub_const(:SINGLETON, RandomPort::Pool.new(start: first)) do
+        task.__send__(:acquire) { |second| ports << second }
+      end
+    end
+    assert_equal(2, ports.uniq.size)
+  end
+
+  def test_rechecks_each_address_family
+    task = Pgtk::PgsqlTask.new(:port_selection_ipv6)
+    task.quiet = true
+    begin
+      listener = TCPServer.new('::1', 0)
+    rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL, Errno::EPROTONOSUPPORT
+      skip('IPv6 loopback is unavailable')
+    end
+    begin
+      pool = RandomPort::Pool.new
+      available = pool.acquire
+      selections = [listener.addr[1], available]
+      pool.stub(:acquire, -> { selections.shift }) do
+        pool.stub(:release, nil) do
+          RandomPort::Pool.stub_const(:SINGLETON, pool) do
+            task.__send__(:acquire) { |port| assert_equal(available, port) }
+          end
+        end
+      end
+    ensure
+      listener.close
+    end
+  end
+
   def test_not_quiet
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|
