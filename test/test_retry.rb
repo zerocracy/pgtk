@@ -75,6 +75,69 @@ class TestRetry < Pgtk::Test
     end
   end
 
+  def test_preserves_sequence_after_lost_reply
+    fake_pool do |pool|
+      pool.exec('CREATE SEQUENCE shipment_no')
+      dispatch = pool.method(:exec)
+      acknowledgement = PG::ConnectionBad.new('lost after setval')
+      calls = 0
+      lost =
+        lambda do |sql|
+          dispatch.call(sql)
+          calls += 1
+          assert_equal('101', dispatch.call("SELECT nextval('shipment_no')").first.fetch('nextval'))
+          raise(acknowledgement)
+        end
+      pool.stub(:exec, lost) do
+        assert_same(
+          acknowledgement,
+          assert_raises(PG::ConnectionBad) do
+            Pgtk::Retry.new(pool).exec("SELECT $🦊$--$🦊$, pg_catalog.\"setval\" /* reset */ ('shipment_no', 100)")
+          end
+        )
+      end
+      assert_equal(1, calls)
+      assert_equal('102', pool.exec("SELECT nextval('shipment_no')").first.fetch('nextval'))
+    end
+  end
+
+  def test_retries_sequence_names_in_text
+    pool = Object.new
+    queries = []
+    pool.define_singleton_method(:exec) do |sql|
+      queries << sql
+      raise(PG::ConnectionBad, 'lost read') if queries.one?
+      'read'
+    end
+    query = ["SELECT 'nextval(', $label$setval($label$, 1 AS \"nextval(\"", '/* outer /* setval( */ read */']
+    assert_equal('read', Pgtk::Retry.new(pool).exec(query))
+    assert_equal([query, query], queries)
+  end
+
+  def test_dispatches_nextval_once
+    calls = []
+    pool = Object.new
+    pool.define_singleton_method(:exec) do |sql|
+      calls << sql
+      raise(PG::ConnectionBad, 'lost acknowledgement')
+    end
+    query = ['SELECT nextval /* tracing /* nested */ comment */', "('shipment_no')"]
+    assert_raises(PG::ConnectionBad) { Pgtk::Retry.new(pool).exec(query) }
+    assert_equal([query], calls)
+  end
+
+  def test_retries_sequence_after_busy_checkout
+    attempts = 0
+    pool = Object.new
+    pool.define_singleton_method(:exec) do |_sql|
+      attempts += 1
+      raise(Pgtk::Pool::Busy, 'checkout timed out') if attempts == 1
+      '101'
+    end
+    assert_equal('101', Pgtk::Retry.new(pool).exec("SELECT nextval('shipment_no')"))
+    assert_equal(2, attempts)
+  end
+
   def test_does_not_retry_insert
     fake_pool do |_pool|
       counter = 0
