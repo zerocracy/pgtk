@@ -14,6 +14,69 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_rejects_yaml_directory
+    Dir.mktmpdir do |root|
+      task = Pgtk::PgsqlTask.new(:invalid_yaml_dir)
+      task.dir = File.join(root, 'pgsql')
+      task.yaml = File.join(root, 'pgsql-config')
+      task.fresh = true
+      Dir.mkdir(task.dir)
+      Dir.mkdir(task.yaml)
+      marker = File.join(task.dir, 'previous')
+      File.write(marker, 'existing data')
+      task.stub(:detect, true) do
+        task.stub(:acquire, -> { flunk('An invalid configuration must not allocate a port') }) do
+          assert_includes(assert_raises(ArgumentError) { Rake::Task[:invalid_yaml_dir].invoke }.message, task.yaml)
+        end
+      end
+      assert_equal('existing data', File.read(marker))
+    end
+  end
+
+  def test_rejects_yaml_as_cluster
+    Dir.mktmpdir do |root|
+      task = Pgtk::PgsqlTask.new(:invalid_yaml_home)
+      task.dir = File.join(root, 'pgsql')
+      task.yaml = File.join(root, '.', 'pgsql')
+      task.stub(:detect, true) do
+        task.stub(:acquire, -> { flunk('An invalid configuration must not allocate a port') }) do
+          assert_includes(assert_raises(ArgumentError) { Rake::Task[:invalid_yaml_home].invoke }.message, task.yaml)
+        end
+      end
+      refute_path_exists(task.dir)
+    end
+  end
+
+  def test_writes_inside_fresh_cluster
+    Dir.mktmpdir do |root|
+      task = Pgtk::PgsqlTask.new(:fresh_yaml_child)
+      task.dir = File.join(root, 'pgsql')
+      task.yaml = File.join(task.dir, 'cfg.yml')
+      task.fresh = true
+      task.quiet = true
+      FileUtils.mkdir_p(task.dir)
+      File.write(task.yaml, 'previous configuration')
+      Rake::Task[:fresh_yaml_child].invoke
+      assert_equal(task.dbname, YAML.load_file(task.yaml).fetch('pgsql').fetch('dbname'))
+    end
+  end
+
+  def test_preserves_database_directory
+    Dir.mktmpdir do |root|
+      task = Pgtk::PgsqlTask.new(:invalid_yaml_base)
+      task.dir = File.join(root, 'pgsql')
+      task.yaml = File.join(task.dir, 'base')
+      task.fresh = true
+      FileUtils.mkdir_p(task.yaml)
+      marker = File.join(task.yaml, 'previous')
+      File.write(marker, 'existing data')
+      task.stub(:detect, true) do
+        assert_includes(assert_raises(ArgumentError) { Rake::Task[:invalid_yaml_base].invoke }.message, task.yaml)
+      end
+      assert_equal('existing data', File.read(marker))
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new
