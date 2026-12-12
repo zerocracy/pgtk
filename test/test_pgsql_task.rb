@@ -96,7 +96,7 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
-  def test_not_quiet
+  def test_writes_the_configured_postgresql_log
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|
         t.dir = File.join(dir, 'pgsql')
@@ -105,16 +105,14 @@ class TestPgsqlTask < Pgtk::Test
         t.dbname = 'test'
         t.yaml = File.join(dir, 'cfg.yml')
         t.quiet = true
-        t.config = { log_directory: dir, logging_collector: 'on', log_statement: 'all', log_filename: 'pgsql.log' }
+        t.config = { log_directory: 'log', logging_collector: 'on', log_statement: 'all', log_filename: 'pgsql.log' }
       end
       Rake::Task['p3'].invoke
-      assert(YAML.load_file(File.join(dir, 'cfg.yml'))['pgsql']['url'].start_with?('jdbc:postgresql://localhost'))
-      if File.exist?(File.join(dir, 'pid'))
-        assert_path_exists(File.join(dir, 'pgsql.log'))
-      elsif File.exist?(File.join(dir, 'docker-container'))
-        File.read(File.join(dir, 'docker-container')).then do |container|
-          assert_equal('ok', qbash("docker exec #{container} bash -c \"test -f #{dir}/pgsql.log && echo 'ok'\""))
-        end
+      config = YAML.load_file(File.join(dir, 'cfg.yml')).fetch('pgsql')
+      assert(config.fetch('url').start_with?('jdbc:postgresql://localhost'))
+      PG.connect(config.except('url')) do |pg|
+        assert_equal('all', pg.exec('SHOW log_statement').getvalue(0, 0))
+        assert_equal('log/pgsql.log', pg.exec('SELECT pg_current_logfile()').getvalue(0, 0))
       end
     end
   end
