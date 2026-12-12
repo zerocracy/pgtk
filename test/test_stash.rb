@@ -43,6 +43,46 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_executes_session_setting_commands
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      original = pool.exec('SHOW application_name')
+      assert_equal(original, stash.exec('SHOW application_name'))
+      stash.exec("set application_name = 'two  spaces'")
+      assert_equal([{ 'application_name' => 'two  spaces' }], stash.exec("-- settings\nSHOW application_name"))
+      stash.exec('/* restore the default */ RESET application_name')
+      assert_equal(original, stash.exec('show application_name'))
+    end
+  end
+
+  def test_executes_session_setting_functions
+    fake_pool do |pool|
+      pool.exec('CREATE TEMP TABLE settings_test (value TEXT)')
+      pool.exec("INSERT INTO settings_test VALUES ('old')")
+      stash = Pgtk::Stash.new(pool)
+      read = 'SELECT pg_catalog."current_setting"($1) AS value FROM settings_test'
+      write = 'SELECT SET_CONFIG /* session */ ($1, $2, false) FROM settings_test'
+      name = 'application_name'
+      stash.exec(write, [name, 'first'])
+      assert_equal('first', stash.exec(read, [name]).first['value'])
+      stash.exec("SET application_name = 'second'")
+      assert_equal('second', stash.exec(read, [name]).first['value'])
+      stash.exec(write, [name, 'first'])
+      assert_equal('first', pool.exec(read, [name]).first['value'])
+      ordinary = "SELECT 'set_config(' AS label, value FROM settings_test"
+      assert_equal('old', stash.exec(ordinary).first['value'])
+      assert_includes(stash.dump, ordinary)
+      stash.exec('update settings_test set value = current_setting($1)', [name])
+      assert_equal('first', stash.exec(ordinary).first['value'])
+      tagged = "SELECT $😀$'$😀$ AS label, current_setting($1) AS value FROM settings_test"
+      assert_equal('first', stash.exec(tagged, [name]).first['value'])
+      stash.exec("SET application_name = 'changed'")
+      assert_equal('changed', stash.exec(tagged, [name]).first['value'])
+      refute_includes(stash.dump, read)
+      refute_includes(stash.dump, write)
+    end
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
