@@ -35,6 +35,8 @@ class Pgtk::Wire::Env
 
   # Create a new connection to PostgreSQL server.
   def connection
+    list = @value.match(%r{\A(postgres(?:ql)?://(?:[^/?#@]*@)?)([^/?#@]*,[^/?#@]*)(?=[/?#]|\z)})
+    return failover(list) if list
     uri = URI(@value)
     Pgtk::Wire::Direct.new(
       host: CGI.unescape(uri.host),
@@ -44,5 +46,22 @@ class Pgtk::Wire::Env
       password: CGI.unescape(uri.userinfo.split(':')[1]),
       **(uri.query ? URI.decode_www_form(uri.query).to_h.transform_keys(&:to_sym) : {}).merge(@opts)
     ).connection
+  end
+
+  private
+
+  # Ruby URI accepts one host per authority; libpq accepts host and port lists.
+  def failover(list)
+    locations = list[2].split(',', -1).map { |location| URI("postgres://#{location}") }
+    uri = URI("#{list[1]}localhost#{list.post_match}")
+    options = {
+      host: locations.map { |location| URI::DEFAULT_PARSER.unescape(location.hostname.to_s) }.join(','),
+      port: locations.map(&:port).join(','),
+      dbname: (URI::DEFAULT_PARSER.unescape(uri.path.delete_prefix('/')) unless ['', '/'].include?(uri.path)),
+      user: uri.user && URI::DEFAULT_PARSER.unescape(uri.user),
+      password: uri.password && URI::DEFAULT_PARSER.unescape(uri.password)
+    }.compact
+    options.merge!(URI.decode_www_form(uri.query.to_s.gsub('+', '%2B')).to_h.transform_keys(&:to_sym))
+    PG.connect(options.merge(@opts))
   end
 end
