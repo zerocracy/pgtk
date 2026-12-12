@@ -85,6 +85,8 @@ class TestLiquicheckTask < Pgtk::Test
         out
       )
       assert_match(/005-some-migration.xml.+\n.+ID "005" has no suffix/, out)
+      assert_includes(out, 'ID "qa007" has no suffix in qa context')
+      assert_includes(out, 'ID "00qa8" has no suffix in qa context')
       assert_match(
         /006-some-migration.xml.+\n.+logicalFilePath\s
         "006-other-migration.xml"\sdoes\snot\sequal\sthe\sxml\sfile\sname\s"006-some-migration.xml"/x,
@@ -149,7 +151,9 @@ class TestLiquicheckTask < Pgtk::Test
       '005-some-migration.xml' => {
         logical_file_path: '005-some-migration.xml', id: '005', author: 'user', context: 'test'
       },
-      '006-some-migration.xml' => { logical_file_path: '006-other-migration.xml', id: '006', author: 'user' }
+      '006-some-migration.xml' => { logical_file_path: '006-other-migration.xml', id: '006', author: 'user' },
+      '007-dev.xml' => { logical_file_path: '007-dev.xml', id: 'qa007', author: 'user', context: 'qa' },
+      '008-dev.xml' => { logical_file_path: '008-dev.xml', id: '00qa8', author: 'user', context: 'qa' }
     }
   end
 
