@@ -14,6 +14,32 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestLiquicheckTask < Pgtk::Test
+  def test_checks_the_changelog_namespace
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'Rakefile'), rakefile)
+      name = '001.xml'
+      source = migration(logical_file_path: name, id: '001', author: 'alice')
+      file = File.join(dir, name)
+      command = "cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck"
+      namespace = 'http://www.liquibase.org/xml/ns/dbchangelog'
+      File.write(file, source.sub('xmlns="http:', 'xmlns="https:'))
+      output, status = qbash(command, accept: nil, both: true)
+      assert_equal(1, status, output)
+      assert_includes(output, 'Unexpected Liquibase changelog namespace')
+      assert_includes(output, 'https://www.liquibase.org/xml/ns/dbchangelog')
+      File.write(
+        file,
+        source.gsub('databaseChangeLog', 'db:databaseChangeLog').sub(
+          'xmlns=',
+          %(xmlns:db="#{namespace}" xmlns=)
+        )
+      )
+      assert_empty(qbash(command))
+      File.write(file, source.sub(%(xmlns="#{namespace}"), %(xmlns="#{namespace}/1.9")))
+      assert_empty(qbash(command))
+    end
+  end
+
   def test_simple
     Dir.mktmpdir do |dir|
       populate(dir, simple)
