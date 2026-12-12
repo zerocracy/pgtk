@@ -3,8 +3,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
-require 'English'
-
 lib = File.expand_path('lib', __dir__)
 $LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
 require_relative 'lib/pgtk/version'
@@ -22,7 +20,10 @@ Gem::Specification.new do |s|
   s.authors = ['Yegor Bugayenko']
   s.email = 'yegor256@gmail.com'
   s.homepage = 'https://github.com/yegor256/pgtk'
-  s.files = `git ls-files | grep -v -E '^(test/|\\.|renovate)'`.split($RS)
+  s.files =
+    IO.popen(%w[git ls-files -z], chdir: __dir__, &:read).split("\0").reject do |file|
+      file.start_with?('test/', '.', 'renovate')
+    end
   s.executables = s.files.grep(%r{^bin/}) { |f| File.basename(f) }
   s.rdoc_options = ['--charset=UTF-8']
   s.extra_rdoc_files = ['README.md', 'LICENSE.txt']
@@ -33,8 +34,10 @@ Gem::Specification.new do |s|
   s.add_dependency('joined', '~>0.3')
   s.add_dependency('logger', '~>1.7')
   s.add_dependency('loog', '~>0.6')
+  s.add_dependency('nokogiri', '~>1.13')
   s.add_dependency('pg', '~>1.1')
   s.add_dependency('qbash', '~>0.4')
+  s.add_dependency('rake', '~>13.2')
   s.add_dependency('random-port', '~>0.7')
   s.add_dependency('tago', '~>0.1')
   s.add_dependency('waitutil', '~> 0.2')
