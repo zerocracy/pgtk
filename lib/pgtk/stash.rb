@@ -308,17 +308,14 @@ class Pgtk::Stash
   def cascade!
     direct = Hash.new { |h, k| h[k] = [] }
     @pool.exec(<<~SQL).each { |r| direct[r['parent']] << r['child'] }
-      SELECT tc.table_name AS child, ccu.table_name AS parent
-      FROM information_schema.table_constraints tc
-      JOIN information_schema.referential_constraints rc
-        ON tc.constraint_name = rc.constraint_name
-        AND tc.table_schema = rc.constraint_schema
-      JOIN information_schema.constraint_column_usage ccu
-        ON ccu.constraint_name = tc.constraint_name
-        AND ccu.table_schema = tc.table_schema
-      WHERE tc.constraint_type = 'FOREIGN KEY'
-        AND (rc.delete_rule = 'CASCADE' OR rc.update_rule = 'CASCADE')
-        AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
+      SELECT child.relname AS child, parent.relname AS parent
+      FROM pg_catalog.pg_constraint fk
+      JOIN pg_catalog.pg_class child ON child.oid = fk.conrelid
+      JOIN pg_catalog.pg_class parent ON parent.oid = fk.confrelid
+      JOIN pg_catalog.pg_namespace ns ON ns.oid = child.relnamespace
+      WHERE fk.contype = 'f'
+        AND (fk.confdeltype = 'c' OR fk.confupdtype = 'c')
+        AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
     SQL
     @cascades = direct.keys.to_h { |p| [p, transitive(p, direct, []).uniq] }
   end

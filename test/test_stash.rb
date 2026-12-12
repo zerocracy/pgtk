@@ -577,6 +577,22 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_cascades_across_schemas
+    fake_pool do |pool|
+      pool.exec('CREATE SCHEMA directory')
+      pool.exec('CREATE TABLE directory.publisher (id INTEGER PRIMARY KEY)')
+      pool.exec('CREATE TABLE public.edition (id INTEGER REFERENCES directory.publisher(id) ON DELETE CASCADE)')
+      pool.exec('SET search_path TO public, directory')
+      pool.exec('INSERT INTO publisher VALUES (1)')
+      pool.exec('INSERT INTO edition VALUES (1)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      assert_equal([{ 'id' => '1' }], stash.exec('SELECT id FROM edition'))
+      stash.exec('DELETE FROM publisher WHERE id = 1')
+      assert_empty(stash.exec('SELECT id FROM edition'))
+    end
+  end
+
   def test_cascade_delete_invalidates_child_cache
     fake_pool do |pool|
       pool.exec('CREATE TABLE org (id INTEGER PRIMARY KEY)')
