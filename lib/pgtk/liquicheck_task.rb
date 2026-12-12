@@ -66,7 +66,7 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
       confirm(id, /[-a-z]+/, "ID #{id.inspect} has no suffix in #{context} context") if context
     end
     on(errors, file) do
-      demand(author, 'author is empty')
+      demand(author&.strip, 'author is empty')
       confirm(author, /\A[-_ A-Za-z0-9]+\z/, "author #{author.inspect} has illegal symbols")
     end
     on(errors, file) do
