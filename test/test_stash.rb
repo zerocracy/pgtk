@@ -43,6 +43,14 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_validates_cache_capacity_before_startup
+    pool = Object.new
+    [-1, '1', 1.5, Float::NAN, nil].each do |cap|
+      assert_includes(assert_raises(ArgumentError) { Pgtk::Stash.new(pool, cap:) }.message, 'cache cap')
+    end
+    [0, 1].each { |cap| assert_instance_of(Pgtk::Stash, Pgtk::Stash.new(pool, cap:)) }
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(

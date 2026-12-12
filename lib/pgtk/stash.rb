@@ -53,7 +53,7 @@ class Pgtk::Stash
   # @param [Float] delay A pause in seconds before making a refill
   # @param [Integer] maxqueue Maximum number of refilling tasks in the thread pool queue
   # @param [Integer] threads Number of worker threads for cache refilling
-  # @param [Integer] cap Maximum number of cached query results to retain
+  # @param [Integer] cap Nonnegative maximum number of cached query results to retain
   # @param [Float] capping Interval in seconds between cache cap enforcement tasks
   # @param [Integer] retire Maximum age in seconds to keep a query in cache
   # @param [Float] retirement Interval in seconds between retirement tasks
@@ -73,6 +73,9 @@ class Pgtk::Stash
     retire: 15 * 60,
     retirement: 60
   )
+    unless cap.is_a?(Integer) && cap >= 0
+      raise(ArgumentError, "The cache cap must be a nonnegative integer, got #{cap.inspect}")
+    end
     @pool = pool
     @stash = stash
     @stash[:table_mod] ||= {}
