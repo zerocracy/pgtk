@@ -7,6 +7,7 @@ require 'English'
 require 'donce'
 require 'loog'
 require 'os'
+require 'pg'
 require 'qbash'
 require 'rake'
 require 'rake/tasklib'
@@ -145,7 +146,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
       '-h', Shellwords.escape(host),
       '-p', Shellwords.escape(yml.dig('pgsql', 'port').to_s),
       '-U', Shellwords.escape(yml.dig('pgsql', 'user')),
-      '-d', Shellwords.escape(yml.dig('pgsql', 'dbname')),
+      '-d', Shellwords.escape(dbname(yml)),
       '-n', 'public',
       '--schema-only',
       env: { 'PGPASSWORD' => password },
@@ -164,12 +165,16 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
         '-h', host,
         '-p', yml.dig('pgsql', 'port').to_s,
         '-U', yml.dig('pgsql', 'user'),
-        '-d', yml.dig('pgsql', 'dbname'),
+        '-d', dbname(yml),
         '-n', 'public',
         '--schema-only'
       ].shelljoin,
       stdout: @quiet ? Loog::NULL : Loog::REGULAR,
       stderr: Loog::REGULAR
     )
+  end
+
+  def dbname(yml)
+    "dbname=#{PG::Connection.quote_connstr(yml.dig('pgsql', 'dbname'))}"
   end
 end
