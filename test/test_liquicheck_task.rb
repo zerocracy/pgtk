@@ -5,6 +5,7 @@ require 'qbash'
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'open3'
 require 'tmpdir'
 require_relative '../lib/pgtk/liquicheck_task'
 require_relative 'test__helper'
@@ -48,6 +49,19 @@ class TestLiquicheckTask < Pgtk::Test
       File.write(File.join(dir, 'Rakefile'), rakefile)
       populate(dir, clean)
       assert_empty(qbash("cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck"))
+    end
+  end
+
+  def test_scans_a_literal_directory_with_brackets
+    Dir.mktmpdir do |dir|
+      %w[release[2] release2].each { |name| Dir.mkdir(File.join(dir, name)) }
+      populate(File.join(dir, 'release[2]'), empties)
+      populate(File.join(dir, 'release2'), clean)
+      File.write(File.join(dir, 'Rakefile'), rakefile('release[2]'))
+      output, status = Open3.capture2(RbConfig.ruby, '-rrake', '-e', 'Rake.application.run', 'liquicheck', chdir: dir)
+      assert_equal(1, status.exitstatus)
+      assert_includes(output, 'release[2]/')
+      assert_includes(output, 'author is empty')
     end
   end
 
@@ -153,12 +167,12 @@ class TestLiquicheckTask < Pgtk::Test
     }
   end
 
-  def rakefile
+  def rakefile(directory = '.')
     File.join(File.expand_path(__dir__), '..', 'lib', 'pgtk', 'liquicheck_task').then do |r|
       <<~RUBY
         require '#{r}'
         Pgtk::LiquicheckTask.new do |t|
-          t.dir = '.'
+          t.dir = #{directory.inspect}
           t.pattern = '*.xml'
         end
       RUBY
