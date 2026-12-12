@@ -74,6 +74,27 @@ class TestLiquibaseTask < Pgtk::Test
     )
   end
 
+  def test_requires_mappings_in_the_yaml_configuration
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'config.yml')
+      File.write(file, YAML.dump(['localhost']))
+      [
+        [file, 'YAML configuration must be a mapping'],
+        [{ 'pgsql' => 'url user password' }, "'pgsql' section must be a mapping"],
+        [{ 'pgsql' => ['localhost'] }, "'pgsql' section must be a mapping"],
+        [{}, "missing the 'pgsql' section"],
+        [{ 'pgsql' => { 'url' => 'jdbc:postgresql:test' } }, "'user' is not set"]
+      ].each_with_index do |(yaml, message), index|
+        name = "liquibase_mapping_#{index}"
+        Pgtk::LiquibaseTask.new(name) do |task|
+          task.master = File.join(__dir__, '../test-resources/master.xml')
+          task.yaml = yaml
+        end
+        assert_includes(assert_raises(ArgumentError) { Rake::Task[name].invoke }.message, message)
+      end
+    end
+  end
+
   def test_schema_dump
     Dir.mktmpdir do |dir|
       schema = File.join(dir, 'schema.sql')
