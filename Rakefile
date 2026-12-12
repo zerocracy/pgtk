@@ -20,9 +20,13 @@ end
 task default: %i[clean test picks rubocop xcop yard]
 
 require 'rake/testtask'
-desc 'Run all unit tests'
-Rake::TestTask.new(:test) do |test|
+desc 'Remove coverage from the previous test run'
+task :clean_test_coverage do
   Rake::Cleaner.cleanup_files(['coverage'])
+end
+
+desc 'Run all unit tests'
+Rake::TestTask.new(test: :clean_test_coverage) do |test|
   test.libs << 'lib' << 'test'
   test.pattern = 'test/**/test_*.rb'
   test.verbose = false
