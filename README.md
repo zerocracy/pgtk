@@ -216,16 +216,28 @@ end
 
 ## Query Timeouts with `Pgtk::Impatient`
 
-To prevent queries from running indefinitely, use `Pgtk::Impatient` to enforce
-timeouts on database operations:
+`Pgtk::Impatient` starts a transaction and sets PostgreSQL's
+`statement_timeout` before it executes an application query. The transaction
+start and the statement that sets the timeout use the connection's initial
+deadline. PostgreSQL's default of zero lets those setup statements run
+indefinitely.
+
+Set a deadline when opening each connection to cover the setup statements.
+This example uses a 30-second connection setting and gives the application
+query five seconds. Set `DATABASE_URL` to your PostgreSQL connection URL.
 
 ```ruby
 require 'pgtk/impatient'
-# Wrap the pool with a 5-second timeout for all queries
+require 'pgtk/pool'
+require 'pgtk/wire/env'
+
+wire = Pgtk::Wire::Env.new('DATABASE_URL', options: '-c statement_timeout=30000')
+pool = Pgtk::Pool.new(wire)
+pool.start!
 impatient = Pgtk::Impatient.new(pool, 5)
 ```
 
-The impatient decorator ensures queries don't hang your application:
+Rescue `TooSlow` when PostgreSQL cancels the application query.
 
 ```ruby
 begin
@@ -236,27 +248,27 @@ rescue Pgtk::Impatient::TooSlow => e
 end
 ```
 
-You can exclude specific queries from timeout enforcement using regex patterns:
+An excluded query runs with the session's existing timeout, which is
+30 seconds in the example above. A cancellation from that session timeout
+raises `PG::QueryCanceled`. Supply a regular expression to select the
+excluded queries.
 
 ```ruby
-# Don't timeout any SELECT queries or specific maintenance operations
+# Let SELECT and VACUUM use the connection's 30-second timeout.
 impatient = Pgtk::Impatient.new(pool, 2, /^SELECT/, /^VACUUM/)
 ```
 
-The timeout is enforced on the server side: each query is wrapped in a tiny
-transaction that issues `SET LOCAL statement_timeout`, and PostgreSQL itself
-terminates the query at the deadline. This guarantees the server-side
-connection slot is freed even when the client cannot deliver a cancellation
-request — for example, behind a transaction-pool PgBouncer that does not
-forward client disconnects to in-flight server queries.
+PostgreSQL cancels the running statement at its server-side deadline even
+when the client cannot send a cancellation request. After a statement error,
+`Pgtk::Pool#transaction` attempts to roll back the transaction.
 
 Key features:
 
 1. Configurable timeout in seconds for each query
 1. Raises `Pgtk::Impatient::TooSlow` exception when timeout is exceeded
-1. Can exclude queries matching specific patterns from timeout checks
-1. Sets PostgreSQL's `statement_timeout` per query and per transaction,
-   so timeouts are enforced server-side and orphan backends do not pile up
+1. Excluded queries retain the timeout configured for their session
+1. Sets PostgreSQL's `statement_timeout` for the application's statement
+   and for statements inside an explicit transaction
 
 ## Query Caching with `Pgtk::Stash`
 
