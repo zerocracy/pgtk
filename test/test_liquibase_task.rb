@@ -40,6 +40,8 @@ class TestLiquibaseTask < Pgtk::Test
 
   def test_latest_version
     Dir.mktmpdir do |dir|
+      migrations = File.join(dir, 'migrations,2026')
+      FileUtils.cp_r(File.join(__dir__, '../test-resources'), migrations)
       Pgtk::PgsqlTask.new(:pgsql) do |t|
         t.dir = File.join(dir, 'pgsql')
         t.user = 'xxx'
@@ -50,7 +52,7 @@ class TestLiquibaseTask < Pgtk::Test
       end
       Rake::Task['pgsql'].invoke
       Pgtk::LiquibaseTask.new(:liquibase) do |t|
-        t.master = File.join(__dir__, '../test-resources/master.xml')
+        t.master = File.join(migrations, 'master.xml')
         t.yaml = File.join(dir, 'xxx.yml')
         t.postgresql = '42.7.15'
         t.liquibase = '5.0.4'
