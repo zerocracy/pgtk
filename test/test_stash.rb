@@ -43,6 +43,151 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_expires_late_cascade
+    fake_pool do |pool|
+      calls = []
+      stash = cascade(pool, HookedPool.new(pool, ->(sql) { calls << sql }))
+      stash.exec(
+        'ALTER TABLE assignments ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE ON UPDATE CASCADE'
+      )
+      read = 'SELECT project FROM assignments'
+      other = 'SELECT id FROM sites'
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      unaffected = stash.exec(other)
+      calls.clear
+      assert_same(unaffected, stash.exec(other))
+      assert_empty(calls)
+      update = 'UPDATE projects SET id = 2 WHERE id = 1'
+      deletion = 'DELETE FROM projects WHERE id = 2'
+      stash.exec(update)
+      assert_equal([{ 'project' => '2' }], stash.exec(read))
+      stash.exec(deletion)
+      assert_equal([], stash.exec(read))
+      assert_same(unaffected, stash.exec(other))
+      assert_equal([update, read, deletion, read], calls)
+    end
+  end
+
+  def test_publishes_committed_cascade
+    fake_pool do |pool|
+      stash = cascade(pool)
+      stash.transaction do |tx|
+        tx.exec('ALTER TABLE assignments ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE')
+        tx.exec('UPDATE projects SET id = id WHERE id = 1')
+      end
+      read = 'SELECT project FROM assignments'
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      stash.exec('DELETE FROM projects WHERE id = 1')
+      assert_equal([], stash.exec(read))
+    end
+  end
+
+  def test_tracks_commented_alter
+    fake_pool do |pool|
+      stash = cascade(pool)
+      read = 'SELECT * FROM assignments'
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      literal = 'SELECT $label$; alter /* text */ table assignments$label$ AS title FROM assignments'
+      assert_same(stash.exec(literal), stash.exec(literal))
+      stash.exec(<<~SQL)
+        SELECT $😀$'$😀$;
+        /* initial /* nested */ comment */ aLtEr /* deployment note */ TABLE
+        -- the following line names the child
+        assignments ADD COLUMN note TEXT DEFAULT 'two  words',
+        ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE;
+        SELECT 'finished';
+      SQL
+      assert_equal([{ 'project' => '1', 'note' => 'two  words' }], stash.exec(read))
+      stash.exec('DELETE FROM projects WHERE id = 1')
+      assert_empty(stash.exec(read))
+    end
+  end
+
+  def test_tracks_commented_creation
+    fake_pool do |pool|
+      stash = cascade(pool)
+      stash.transaction do |tx|
+        tx.exec(<<~SQL)
+          -- schema migration
+          CREATE -- the table and its constraint are created together
+          TABLE details (project INTEGER REFERENCES projects ON DELETE CASCADE)
+        SQL
+        tx.exec('INSERT INTO details VALUES (1)')
+      end
+      read = 'SELECT project FROM details'
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      stash.exec('DELETE FROM projects WHERE id = 1')
+      assert_empty(stash.exec(read))
+    end
+  end
+
+  def test_discards_rolled_back_cascade
+    fake_pool do |pool|
+      stash = cascade(pool)
+      read = 'SELECT project FROM assignments'
+      assert_raises(RuntimeError) do
+        stash.transaction do |tx|
+          tx.exec('ALTER TABLE assignments ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE')
+          tx.exec('DELETE FROM projects WHERE id = 1')
+          assert_empty(tx.exec(read))
+          raise(RuntimeError, 'Roll back the schema change')
+        end
+      end
+      assert_equal([{ 'project' => '1' }], stash.exec(read))
+      visible = 'SELECT project FROM assignments WHERE project = 1'
+      stash.exec(visible).then do |before|
+        stash.exec('DELETE FROM projects WHERE id = 1')
+        assert_same(before, stash.exec(visible))
+      end
+    end
+  end
+
+  def test_removes_dropped_cascade
+    fake_pool do |pool|
+      stash = cascade(pool)
+      stash.exec(
+        'ALTER TABLE assignments ADD CONSTRAINT parent FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE'
+      )
+      stash.transaction { |tx| tx.exec('ALTER TABLE assignments DROP CONSTRAINT parent') }
+      read = 'SELECT project FROM assignments'
+      stash.exec(read).then do |before|
+        stash.exec('DELETE FROM projects WHERE id = 1')
+        assert_same(before, stash.exec(read))
+        assert_equal([{ 'project' => '1' }], before)
+      end
+    end
+  end
+
+  def test_rechecks_concurrent_cascade
+    fake_pool(2) do |pool|
+      reached = Concurrent::Event.new
+      resume = Concurrent::Event.new
+      wrapped = HookedPool.new(pool, ->(_) {})
+      delete = 'DELETE FROM projects WHERE id = 1'
+      wrapped.define_singleton_method(:exec) do |query, *args|
+        if query == delete
+          reached.set
+          raise(RuntimeError, 'the schema change did not finish') unless resume.wait(5)
+        end
+        super(query, *args)
+      end
+      stash = cascade(pool, wrapped)
+      writer = Thread.new { stash.exec(delete) }
+      begin
+        assert(reached.wait(5))
+        stash.exec('ALTER TABLE assignments ADD FOREIGN KEY (project) REFERENCES projects ON DELETE CASCADE')
+        read = 'SELECT project FROM assignments'
+        assert_equal([{ 'project' => '1' }], stash.exec(read))
+        resume.set
+        writer.value
+        assert_equal([], stash.exec(read))
+      ensure
+        resume.set
+        writer.join
+      end
+    end
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
@@ -659,5 +804,14 @@ class TestStash < Pgtk::Test
     end - pool.exec('SELECT id FROM node').map do |r|
       Integer(r['id'], 10)
     end
+  end
+
+  def cascade(pool, wrapped = pool)
+    pool.exec('CREATE TABLE projects (id INTEGER PRIMARY KEY)')
+    pool.exec('CREATE TABLE assignments (project INTEGER)')
+    pool.exec('CREATE TABLE sites (id INTEGER)')
+    pool.exec('INSERT INTO projects VALUES (1)')
+    pool.exec('INSERT INTO assignments VALUES (1)')
+    Pgtk::Stash.new(wrapped, refill: nil, retirement: nil, capping: nil).tap(&:start!)
   end
 end
