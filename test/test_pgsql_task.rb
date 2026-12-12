@@ -80,10 +80,10 @@ class TestPgsqlTask < Pgtk::Test
     connection.verify
   end
 
-  def test_basic
+  def test_starts_in_a_long_directory
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p2) do |t|
-        t.dir = File.join(dir, 'pgsql')
+        t.dir = File.join(dir, "pgdata-#{'a' * 108}")
         t.user = 'hello'
         t.password = 'A B C привет ! & | !'
         t.dbname = 'test'

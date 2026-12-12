@@ -159,6 +159,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     container
   end
 
+  # PostgreSQL binds its Unix socket after changing into the data directory.
   def localize(home, stdout, port)
     Tempfile.open do |pwfile|
       File.write(pwfile.path, @password)
@@ -177,7 +178,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     end
     cmd = [
       'postgres',
-      '-k', Shellwords.escape(home),
+      '-k', '.',
       '-D', Shellwords.escape(home),
       @config.map { |k, v| "-c #{Shellwords.escape("#{k}=#{v}")}" },
       "--port=#{port}"
