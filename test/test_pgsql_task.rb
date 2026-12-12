@@ -96,6 +96,23 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_starts_with_a_dash_in_the_database_name
+    Dir.mktmpdir do |dir|
+      yaml = File.join(dir, 'connection.yml')
+      Pgtk::PgsqlTask.new(:dash_in_database_name) do |task|
+        task.dir = File.join(dir, 'pgsql')
+        task.yaml = yaml
+        task.dbname = '-nightly'
+        task.docker = :never
+        task.quiet = true
+      end
+      Rake::Task[:dash_in_database_name].invoke
+      PG.connect(YAML.load_file(yaml).fetch('pgsql').except('url')) do |pg|
+        assert_equal('-nightly', pg.exec('SELECT current_database()').getvalue(0, 0))
+      end
+    end
+  end
+
   def test_not_quiet
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|

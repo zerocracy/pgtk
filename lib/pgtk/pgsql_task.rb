@@ -208,6 +208,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       '--host', 'localhost',
       '--port', Shellwords.escape(port),
       '--username', Shellwords.escape(@user),
+      '--',
       Shellwords.escape(@dbname),
       stdout:
     )
