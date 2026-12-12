@@ -67,6 +67,29 @@ class TestLiquicheckTask < Pgtk::Test
     end
   end
 
+  def test_ignores_digits_in_the_migration_description
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'Rakefile'), rakefile)
+      good = '001-http2.xml'
+      bad = '002-32bit.xml'
+      numbered = '003-2fa.xml'
+      dated = '2025-11-12.xml'
+      populate(
+        dir,
+        good => { logical_file_path: good, id: '001-test', author: 'Ada', context: 'test' },
+        bad => { logical_file_path: bad, id: '00232', author: 'Ada' },
+        numbered => { logical_file_path: numbered, id: '003', author: 'Ada' },
+        dated => { logical_file_path: dated, id: '20251112', author: 'Ada' }
+      )
+      out, code = qbash("cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck", accept: nil, both: true)
+      assert_equal(1, code)
+      assert_includes(out, 'ID "00232" is not the beginning of a logicalFilePath "002-32bit.xml"')
+      refute_includes(out, good)
+      refute_includes(out, numbered)
+      refute_includes(out, dated)
+    end
+  end
+
   def test_with_incorrect_attributes
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'Rakefile'), rakefile)
