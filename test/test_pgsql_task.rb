@@ -14,6 +14,59 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_failed_initialization
+    pool = RandomPort::Pool::SINGLETON
+    pool.acquire do |caller_port|
+      [nil, caller_port].each do |port|
+        before = pool.count
+        Dir.mktmpdir do |dir|
+          name = :"pgsql_failed_init_#{port || 'random'}"
+          task =
+            Pgtk::PgsqlTask.new(name) do |t|
+              t.port = port
+              t.dir = File.join(dir, 'pgsql')
+              t.yaml = File.join(dir, 'cfg.yml')
+              t.docker = :never
+              t.quiet = true
+            end
+          task.stub(:detect, true) do
+            task.stub(:qbash, ->(*) { raise(IOError, 'initdb failed') }) do
+              assert_equal('initdb failed', assert_raises(IOError) { Rake::Task[name].invoke }.message)
+            end
+          end
+          assert_equal(before, pool.count)
+          refute_path_exists(task.yaml)
+        end
+      end
+    end
+  end
+
+  def test_spawned_port
+    pool = RandomPort::Pool::SINGLETON
+    pool.acquire do |port|
+      before = pool.count
+      Dir.mktmpdir do |dir|
+        task =
+          Pgtk::PgsqlTask.new(:pgsql_failed_pid_file) do |t|
+            t.dir = File.join(dir, 'missing')
+            t.yaml = File.join(dir, 'cfg.yml')
+            t.docker = :never
+            t.quiet = true
+          end
+        task.stub(:detect, true) do
+          task.stub(:qbash, '') do
+            pool.stub(:acquire, port) do
+              Process.stub(:spawn, 123) do
+                assert_raises(Errno::ENOENT) { Rake::Task[:pgsql_failed_pid_file].invoke }
+              end
+            end
+          end
+        end
+        assert_equal(before, pool.count)
+      end
+    end
+  end
+
   def test_docker_waits_for_database_connection
     task = Pgtk::PgsqlTask.new(:docker_readiness)
     connection = Minitest::Mock.new

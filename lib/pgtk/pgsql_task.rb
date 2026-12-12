@@ -87,11 +87,15 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   end
 
   def launch(local, home, stdout, port)
+    started = false
     if (local && @docker != :always) || @docker == :never
-      "in process ##{localize(home, stdout, port)}"
+      "in process ##{localize(home, stdout, port) { started = true }}"
     else
-      "in container #{dockerize(home, stdout, port)}"
+      "in container #{dockerize(home, stdout, port) { started = true }}"
     end
+  rescue StandardError
+    RandomPort::Pool::SINGLETON.release(port) if @port.nil? && !started
+    raise
   end
 
   def save(port)
@@ -134,6 +138,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       @config.map { |k, v| "-c #{Shellwords.escape("#{k}=#{v}")}" },
       stdout:
     ).scan(/[a-f0-9]+\Z/).first
+    yield if block_given?
     File.write(File.join(home, 'docker-container'), container)
     at_exit do
       if qbash(
@@ -183,6 +188,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       "--port=#{port}"
     ].join(' ')
     pid = Process.spawn(cmd, $stdout => File.join(home, 'stdout.txt'), $stderr => File.join(home, 'stderr.txt'))
+    yield if block_given?
     File.write(File.join(@dir, 'pid'), pid)
     at_exit do
       qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
