@@ -43,6 +43,172 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_expires_dropped_schema
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      assert_equal('previous', stash.exec(query).first['title'])
+      stash.exec("SELECT 42; dRoP -- the selected schema\n SCHEMA shelf CASCADE")
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+    end
+  end
+
+  def test_preserves_failed_schema_drop
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      first = stash.exec(query)
+      stash.exec("SELECT 'hello; DROP SCHEMA shelf' FROM catalog_page")
+      stash.exec('SELECT $$; DROP SCHEMA shelf CASCADE$$ FROM catalog_page')
+      stash.exec('SELECT /* ; DROP SCHEMA shelf */ title FROM catalog_page')
+      assert_same(first, stash.exec(query))
+      assert_raises(PG::DependentObjectsStillExist) { stash.exec('DROP SCHEMA shelf RESTRICT') }
+      assert_same(first, stash.exec(query))
+    end
+  end
+
+  def test_commits_schema_drop
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      assert_equal('previous', stash.exec(query).first['title'])
+      stash.transaction do |tx|
+        tx.exec('DROP SCHEMA shelf CASCADE')
+        tx.exec('CREATE TABLE catalog_page (title TEXT)')
+        tx.exec("INSERT INTO catalog_page VALUES ('replacement')")
+        assert_equal('replacement', tx.exec(query).first['title'])
+      end
+      assert_equal('replacement', stash.exec(query).first['title'])
+    end
+  end
+
+  def test_expires_before_drop_callback
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      stash.exec(query)
+      assert_raises(RuntimeError) do
+        stash.exec('DROP SCHEMA shelf CASCADE') do |rows|
+          assert_instance_of(PG::Result, rows)
+          raise(RuntimeError, 'consumer stopped')
+        end
+      end
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+    end
+  end
+
+  def test_rolls_back_schema_drop
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      first = stash.exec(query)
+      assert_equal('previous', first.first['title'])
+      assert_raises(RuntimeError) do
+        stash.transaction do |tx|
+          tx.exec('DROP SCHEMA shelf CASCADE')
+          raise(RuntimeError, 'abort migration')
+        end
+      end
+      assert_equal(first, stash.exec(query))
+    end
+  end
+
+  def test_handles_partial_schema_batch
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      first = stash.exec(query)
+      assert_equal('previous', first.first['title'])
+      assert_raises(PG::DivisionByZero) { stash.exec('DROP SCHEMA shelf CASCADE; SELECT 1/0') }
+      assert_same(first, stash.exec(query))
+      assert_raises(PG::DivisionByZero) { stash.exec('BEGIN; DROP SCHEMA shelf CASCADE; END; SELECT 1/0') }
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+    end
+  end
+
+  def test_recognizes_early_schema_commit
+    fake_pool do |pool|
+      shelf(pool)
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT title FROM catalog_page'
+      stash.exec(query)
+      assert_raises(RuntimeError) do
+        stash.transaction do |tx|
+          tx.exec('DROP SCHEMA shelf CASCADE; COMMIT')
+          raise(RuntimeError, 'consumer stopped after explicit commit')
+        end
+      end
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+    end
+  end
+
+  def test_discards_old_schema_read
+    fake_pool do |pool|
+      shelf(pool)
+      query = 'SELECT title FROM catalog_page'
+      stash = nil
+      once = true
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool, lambda do |sql|
+            next unless once && sql == query
+            once = false
+            stash.exec('DROP SCHEMA shelf CASCADE')
+          end
+        )
+      )
+      assert_equal('previous', stash.exec(query).first['title'])
+      assert_raises(PG::UndefinedTable) { stash.exec(query) }
+    end
+  end
+
+  def test_discards_old_schema_refill
+    fake_pool do |pool|
+      shelf(pool)
+      query = 'SELECT title FROM catalog_page'
+      stash = nil
+      armed = false
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool, lambda do |sql|
+            next unless armed && sql == query
+            armed = false
+            stash.exec('DROP SCHEMA shelf CASCADE')
+            shelf(pool)
+            stash.exec(query)
+            stash.exec("UPDATE catalog_page SET title = 'new edition'")
+          end
+        ),
+        refill: nil, capping: nil, retirement: nil
+      )
+      stash.start!
+      stash.exec(query)
+      Time.stub(:now, Time.now) do
+        stash.exec("UPDATE catalog_page SET title = 'retired'")
+        armed = true
+        stash.__send__(:replenish, query)
+        workers = stash.instance_variable_get(:@tpool)
+        workers.shutdown
+        assert(workers.wait_for_termination(10))
+      end
+      refute(armed)
+      assert_equal('new edition', stash.exec(query).first['title'])
+    end
+  end
+
+  def shelf(pool)
+    pool.exec('CREATE SCHEMA shelf')
+    pool.exec('CREATE TABLE shelf.catalog (title TEXT)')
+    pool.exec("INSERT INTO shelf.catalog VALUES ('previous')")
+    pool.exec('CREATE VIEW catalog_page AS SELECT title FROM shelf.catalog')
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
