@@ -80,6 +80,40 @@ class TestPgsqlTask < Pgtk::Test
     connection.verify
   end
 
+  def test_invalid_port_before_reset
+    Dir.mktmpdir do |root|
+      task = Pgtk::PgsqlTask.new(:invalid_port)
+      task.fresh = true
+      task.dir = File.join(root, 'cluster')
+      task.yaml = File.join(root, 'config.yml')
+      Dir.mkdir(task.dir)
+      marker = File.join(task.dir, 'keep')
+      File.write(marker, 'existing cluster')
+      task.stub(:detect, true) do
+        task.stub(:launch, ->(*) { flunk('Unexpected launch') }) do
+          [0, 65_536, '5432x', 1.5].each do |port|
+            task.port = port
+            error = assert_raises(ArgumentError) { Rake::Task['invalid_port'].execute }
+            assert_includes(error.message, 'port')
+            assert_includes(error.message, port.inspect)
+            assert_path_exists(marker)
+          end
+        end
+      end
+    end
+  end
+
+  def test_valid_port_options
+    task = Pgtk::PgsqlTask.new(:valid_port)
+    task.dir = 'data'
+    task.yaml = 'config.yml'
+    [nil, 1, '5432', 65_535].each do |port|
+      task.port = port
+      task.__send__(:preflight, true, false)
+      assert_equal(port.to_s, task.port.to_s)
+    end
+  end
+
   def test_basic
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p2) do |t|

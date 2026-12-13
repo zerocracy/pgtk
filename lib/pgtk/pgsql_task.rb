@@ -73,6 +73,9 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
+    return if @port.nil?
+    return if /\A[0-9]+\z/.match?(@port.to_s) && Integer(@port.to_s, 10).between?(1, 65_535)
+    raise(ArgumentError, "PostgreSQL port must be an integer from 1 to 65535, got #{@port.inspect}")
   end
 
   def acquire
