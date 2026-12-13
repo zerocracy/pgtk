@@ -68,10 +68,10 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
 
   def validate(yml)
     raise(ArgumentError, "YAML configuration is missing the 'pgsql' section") unless yml['pgsql']
-    unless File.exist?(@master)
+    unless File.file?(@master)
       raise(
         ArgumentError,
-        "Liquibase master is absent at '#{@master}'. " \
+        "Liquibase master is absent or not a regular file at '#{@master}'. " \
         'More about this file you can find in Liquibase documentation: ' \
         'https://docs.liquibase.com/concepts/changelogs/xml-format.html'
       )
