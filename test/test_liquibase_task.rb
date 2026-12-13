@@ -74,6 +74,30 @@ class TestLiquibaseTask < Pgtk::Test
     )
   end
 
+  def test_schema_directory_before_migration
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, 'config.yml')
+      Pgtk::PgsqlTask.new(:pgsql_target) do |t|
+        t.dir = File.join(dir, 'pgsql')
+        t.yaml = config
+        t.quiet = true
+      end
+      Rake::Task['pgsql_target'].invoke
+      Pgtk::LiquibaseTask.new(:liquibase_target) do |t|
+        t.master = File.join(__dir__, '../test-resources/master.xml')
+        t.yaml = config
+        t.schema = dir
+        t.quiet = true
+      end
+      error = assert_raises(StandardError) { Rake::Task['liquibase_target'].invoke }
+      PG.connect(YAML.load_file(config).fetch('pgsql').except('url')) do |connection|
+        assert_nil(connection.exec("SELECT to_regclass('public.book')").getvalue(0, 0))
+      end
+      assert_kind_of(ArgumentError, error)
+      assert_includes(error.message, dir)
+    end
+  end
+
   def test_schema_dump
     Dir.mktmpdir do |dir|
       schema = File.join(dir, 'schema.sql')
