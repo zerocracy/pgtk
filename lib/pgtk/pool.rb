@@ -182,18 +182,20 @@ class Pgtk::Pool
 
   # Run a transaction. The block has to be provided. It will receive
   # a temporary object, which implements method +exec+, which works
-  # exactly like the method +exec+ of class +Pool+, for example:
+  # exactly like the method +exec+ of class +Pool+. The object expires
+  # when the block exits. A later +exec+ raises +IOError+. For example:
   #
   #  pgsql.transaction do |t|
   #    t.exec('DELETE FROM user WHERE id = $1', [id])
   #    t.exec('INSERT INTO user (name) VALUES ($1)', [name])
   #  end
-  def transaction
+  def transaction(&)
     connect do |c|
       t = Txn.new(c, @log)
       t.exec('START TRANSACTION')
       begin
-        yield(t).tap { t.exec('COMMIT') }
+        value = Txn.open(c, @log, &)
+        t.exec('COMMIT')
       ensure
         if c.transaction_status != PG::Constants::PQTRANS_IDLE
           begin
@@ -203,6 +205,7 @@ class Pgtk::Pool
           end
         end
       end
+      value
     end
   end
 

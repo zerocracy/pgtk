@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'concurrent-ruby'
 require 'tago'
 require_relative '../../pgtk'
 
@@ -14,9 +15,27 @@ class Pgtk::Pool; end
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Pool::Txn
-  def initialize(conn, log)
+  def initialize(conn, log, &guard)
     @conn = conn
     @log = log
+    @guard = guard
+  end
+
+  # The handle and any copies of it share one lifetime. Finish a running
+  # query before allowing the pool to commit or return the connection.
+  def self.open(conn, log)
+    gate = Concurrent::ReentrantReadWriteLock.new
+    active = true
+    yield(
+      new(conn, log) do |&statement|
+        gate.with_read_lock do
+          raise(IOError, 'The transaction block has ended') unless active
+          statement.call
+        end
+      end
+    )
+  ensure
+    gate.with_write_lock { active = false }
   end
 
   # Exec a single parameterized command.
@@ -24,7 +43,14 @@ class Pgtk::Pool::Txn
   # @param [Array] args List of arguments
   # @param [Integer] result Should be 0 for text results, 1 for binary
   # @yield [Hash] Rows
-  def exec(query, args = [], result = 0)
+  def exec(query, args = [], result = 0, &)
+    return execute(query, args, result, &) unless @guard
+    @guard.call { execute(query, args, result, &) }
+  end
+
+  private
+
+  def execute(query, args, result)
     start = Time.now
     sql = query.is_a?(Array) ? query.join(' ') : query
     @conn.instance_variable_set(:@pgtk_last_query, sql)
