@@ -83,7 +83,8 @@ class Pgtk::Retry
   end
 
   # Execute a SQL query with automatic retry on transient failures.
-  # Only SELECT queries are retried, since reads are idempotent.
+  # Only SELECT queries are retried. Session advisory locks and notifications
+  # may already have taken effect when the reply was lost.
   # Non-SELECT queries propagate the original error immediately, even
   # on PG::ConnectionBad, because that error can be raised after the
   # server already received the query but before the acknowledgement
@@ -101,6 +102,7 @@ class Pgtk::Retry
     begin
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
+      raise(e) if !e.is_a?(Pgtk::Pool::Busy) && Effects.called?(query)
       raise(e) unless query.strip.upcase.start_with?('SELECT')
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
@@ -118,4 +120,5 @@ class Pgtk::Retry
   end
 end
 
+require_relative 'retry/effects'
 require_relative 'retry/exhausted'
