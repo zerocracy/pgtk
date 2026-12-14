@@ -5,6 +5,7 @@ require 'English'
 # SPDX-License-Identifier: MIT
 
 require 'cgi'
+require 'pathname'
 require 'pg'
 require 'qbash'
 require 'rake'
@@ -72,7 +73,15 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       raise(ArgumentError, 'You cannot force Docker to run, because it is not installed locally')
     end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
+    if @fresh && occupied?
+      raise(ArgumentError, "Cannot reset #{File.expand_path(@dir)} because it contains the current working directory")
+    end
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
+  end
+
+  def occupied?
+    home = File.expand_path(@dir)
+    Pathname.pwd.ascend.any? { |dir| File.identical?(home, dir) }
   end
 
   def acquire

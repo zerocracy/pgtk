@@ -119,6 +119,46 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_fresh_start_preserves_the_working_directory
+    Dir.mktmpdir do |dir|
+      work = File.join(dir, 'project')
+      Dir.mkdir(work)
+      Dir.chdir(work) do
+        ['', '.', '..', work].each_with_index do |path, index|
+          task = Pgtk::PgsqlTask.new("reset_#{index}")
+          task.dir = path
+          task.fresh = true
+          task.yaml = File.join(dir, 'cfg.yml')
+          task.stub(:detect, true) do
+            FileUtils.stub(:rm_rf, ->(home) { flunk("Attempted to remove #{home}") }) do
+              assert_includes(
+                assert_raises(ArgumentError) { Rake::Task[task.name].invoke }.message,
+                File.expand_path(path)
+              )
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def test_fresh_start_accepts_a_nested_cluster
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        Dir.mkdir('pgsql')
+        task = Pgtk::PgsqlTask.new(:nested_cluster)
+        task.dir = 'pgsql'
+        task.fresh = true
+        task.yaml = 'cfg.yml'
+        task.stub(:detect, true) do
+          FileUtils.stub(:rm_rf, ->(home) { throw(:reset, home) }) do
+            assert_equal(File.expand_path('pgsql'), catch(:reset) { Rake::Task[task.name].invoke })
+          end
+        end
+      end
+    end
+  end
+
   def test_docker
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:pgsql_docker) do |t|
