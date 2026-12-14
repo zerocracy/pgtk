@@ -61,9 +61,13 @@ class Pgtk::Impatient
   # Constructor.
   #
   # @param [Pgtk::Pool] pool The pool to decorate
-  # @param [Integer] timeout Timeout in seconds for each SQL query
+  # @param [Numeric] timeout Nonnegative seconds for each query, with a one millisecond minimum
+  # @raise [ArgumentError] If the duration cannot be represented by a PostgreSQL timeout
   # @param [Array<Regex>] off List of regex to exclude queries from checking
   def initialize(pool, timeout, *off)
+    unless timeout.is_a?(Numeric) && timeout.real? && timeout.finite? && timeout >= 0 && timeout * 1000 < 2**31
+      raise(ArgumentError, 'The timeout must be a nonnegative duration below 2147483648 milliseconds')
+    end
     @pool = pool
     @timeout = timeout
     @off = off
