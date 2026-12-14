@@ -75,9 +75,8 @@ class Pgtk::Pool::IterableQueue
     end
   end
 
+  # Snapshot the slots so inspecting them never holds up a checkout or return.
   def map(&)
-    @mutex.synchronize do
-      @items.map(&)
-    end
+    @mutex.synchronize { @items.dup }.map(&)
   end
 end
