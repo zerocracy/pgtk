@@ -82,6 +82,7 @@ class Pgtk::Stash
     @refill = refill
     @delay = delay
     @maxqueue = maxqueue
+    @pending = Refills.new
     @threads = threads
     @cap = cap
     @capping = capping
@@ -403,7 +404,7 @@ class Pgtk::Stash
     return unless snapshot
     snapshot.each do |k, params, result, mark|
       next if @tpool.queue_length >= @maxqueue
-      @tpool.post do
+      @pending.post(@tpool, [query, k]) do
         ret = @pool.exec(query, params, result)
         @entrance.with_write_lock do
           h = @stash[:queries][query]&.dig(k)
@@ -418,3 +419,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/refills'
