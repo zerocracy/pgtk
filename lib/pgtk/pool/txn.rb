@@ -19,6 +19,21 @@ class Pgtk::Pool::Txn
     @log = log
   end
 
+  # Report the server negotiated by the connection held by this transaction.
+  # Reading libpq metadata also works while the transaction awaits rollback.
+  def version
+    @conn.parameter_status('server_version').to_s.split.first
+  end
+
+  # Supply transaction diagnostics to decorators without another checkout.
+  def dump
+    [
+      'Pgtk::Pool::Txn',
+      "  PgSQL version: #{version}",
+      "  PostgreSQL backend ##{@conn.backend_pid}"
+    ].join("\n")
+  end
+
   # Exec a single parameterized command.
   # @param [String] query The SQL query with params inside (possibly)
   # @param [Array] args List of arguments
