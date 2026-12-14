@@ -6,6 +6,7 @@
 require 'concurrent-ruby'
 require 'joined'
 require 'loog'
+require 'pg'
 require 'tago'
 require_relative '../pgtk'
 
@@ -226,27 +227,31 @@ class Pgtk::Stash
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin
-      @pool.exec(pure, params, result).tap do
-        now = Time.now
-        @entrance.with_write_lock do
-          affected.each do |t|
-            @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
-            end
-          end
-        end
-      end
+      @pool.exec(pure, params, result).tap { invalidate(affected) }
+    rescue PG::ConnectionBad, PG::UnableToSend, PG::ConnectionException
+      invalidate(affected)
+      raise
     rescue StandardError
       @entrance.with_write_lock do
         affected.each { |t| @stash[:table_inflight][t] -= 1 }
       end
       raise
+    end
+  end
+
+  # Invalidate both confirmed writes and writes whose reply may have been lost.
+  def invalidate(affected)
+    now = Time.now
+    @entrance.with_write_lock do
+      affected.each do |t|
+        @stash[:table_inflight][t] -= 1
+        old = @stash[:table_mod][t]
+        stamp = old && old > now ? old : now
+        @stash[:table_mod][t] = stamp
+        @stash[:tables][t]&.each do |q|
+          @stash[:queries][q]&.each_value { |entry| entry[:stale] = stamp }
+        end
+      end
     end
   end
 
