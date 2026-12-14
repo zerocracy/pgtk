@@ -64,12 +64,15 @@ class Pgtk::Pool
   # @param [Pgtk::Wire] wire The wire
   # @param [Integer] max Total amount of PostgreSQL connections in the pool
   # @param [Numeric] timeout Max seconds to wait for a free connection
-  # @param [Numeric, nil] idle Seconds of idleness after which to validate
-  #   a connection on checkout, or +nil+ to disable validation
+  # @param [Numeric, nil] idle Finite, non-negative seconds before checking
+  #   an idle connection. Use zero to check every time or +nil+ to skip validation.
   # @param [Object] log The log
   def initialize(wire, max: 8, timeout: 1, idle: 60, log: Loog::NULL)
     @wire = wire
     @max = max
+    unless idle.nil? || (idle.is_a?(Numeric) && idle.real? && idle.finite? && !idle.negative?)
+      raise(ArgumentError, "Pool idle interval must be nil or finite and non-negative, got #{idle.inspect}")
+    end
     @idle = idle
     @log = log
     @pool = IterableQueue.new(max, timeout)
