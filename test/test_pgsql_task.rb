@@ -93,6 +93,8 @@ class TestPgsqlTask < Pgtk::Test
       end
       Rake::Task['p2'].invoke
       assert(YAML.load_file(File.join(dir, 'cfg.yml'))['pgsql']['url'].start_with?('jdbc:postgresql://localhost'))
+    ensure
+      stop(File.join(dir, 'pgsql'))
     end
   end
 
@@ -116,6 +118,8 @@ class TestPgsqlTask < Pgtk::Test
           assert_equal('ok', qbash("docker exec #{container} bash -c \"test -f #{dir}/pgsql.log && echo 'ok'\""))
         end
       end
+    ensure
+      stop(File.join(dir, 'pgsql'))
     end
   end
 
@@ -145,5 +149,63 @@ class TestPgsqlTask < Pgtk::Test
         )
       )
     end
+  end
+
+  def test_stops_server_before_cleanup
+    pid = nil
+    fake_config do |f|
+      home = File.join(File.dirname(f), 'pgsql')
+      skip('PostgreSQL runs in Docker here') unless File.exist?(File.join(home, 'pid'))
+      pid = postmaster(home)
+      assert(running?(pid), "the server #{pid} must be up inside the block")
+    end
+    refute(running?(pid), "the server #{pid} must be stopped before its directory is removed")
+  end
+
+  def test_stops_server_spawned_through_shell
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'pgsql')
+      Pgtk::PgsqlTask.new(:p4) do |t|
+        t.dir = home
+        t.user = 'hello'
+        t.password = 'the password'
+        t.dbname = 'test'
+        t.yaml = File.join(dir, 'cfg.yml')
+        t.quiet = true
+        t.docker = :never
+        t.config = { log_min_messages: 'warning' }
+      end
+      Rake::Task['p4'].invoke
+      spawned = Integer(File.read(File.join(home, 'pid')))
+      server = postmaster(home)
+      skip('sh runs the command in its own process here, so there is no shell in between') if spawned == server
+      stop(home)
+      assert_path_exists(home, 'the directory must still be there when the server is stopped')
+      refute(running?(server), "the server #{server} must be stopped")
+      refute(running?(spawned), "the spawned process #{spawned} must be gone too")
+    end
+  end
+
+  def test_exit_hook_spares_exited_process
+    task = Pgtk::PgsqlTask.new(:p5)
+    task.quiet = true
+    sent = []
+    task.define_singleton_method(:qbash) { |cmd, **| sent << cmd }
+    task.__send__(:halt, Process.detach(Process.spawn('true')).tap(&:join), nil)
+    assert_empty(sent, 'a server that has exited must get no signal, since its PID may belong to another process')
+    alive = Process.detach(Process.spawn('sleep', '60'))
+    begin
+      task.__send__(:halt, alive, nil)
+      assert_equal(["kill -TERM #{alive.pid}"], sent, 'a server that still runs must get TERM')
+    ensure
+      signal('KILL', alive.pid) if alive.alive?
+      alive.join
+    end
+  end
+
+  private
+
+  def postmaster(home)
+    Integer(File.readlines(File.join(home, 'postmaster.pid')).first)
   end
 end
