@@ -414,6 +414,15 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_dumps_multiline_query_on_one_line
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      stash.start!
+      stash.exec("SELECT title\n  FROM book\n  WHERE id = $1", [1])
+      assert_includes(stash.dump, ': SELECT title FROM book WHERE id = $1')
+    end
+  end
+
   # To reproduce fail test, you need add `sleep 2` to `@stash` iterator block.
   # For example:
   #   @stash[:queries]

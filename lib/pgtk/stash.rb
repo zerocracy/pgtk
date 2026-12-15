@@ -156,7 +156,7 @@ class Pgtk::Stash
   def queries
     @stash[:queries].map do |q, kk|
       {
-        q: q.dup,
+        q: shape(q),
         c: kk.values.count,
         p: kk.values.sum { |vv| vv[:popularity] },
         s: kk.values.count { |vv| vv[:stale] },
