@@ -182,6 +182,24 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_keeps_whitespace_inside_any_kind_of_literal
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      [
+        'INSERT INTO book (title) VALUES ($$a  b$$)',
+        "INSERT INTO book (title) VALUES ($$it's$$ || 'c  d')",
+        "INSERT INTO book (title) VALUES (E'it\\'s' || 'e  f')",
+        "-- the author's title\nINSERT INTO book (title) VALUES ('g  h')",
+        "/* don't */ INSERT INTO book (title) VALUES ('i  j')"
+      ].each { |query| stash.exec(query) }
+      assert_equal(
+        ['a  b', "it'sc  d", "it'se  f", 'g  h', 'i  j'],
+        pool.exec('SELECT title FROM book ORDER BY id').map { |row| row['title'] },
+        'every literal must reach PostgreSQL as written, whatever quoting or comment comes before it'
+      )
+    end
+  end
+
   def test_tracks_table_past_unbalanced_quote
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)

@@ -36,15 +36,13 @@ class Pgtk::Stash
   IDENT = '[a-z_][a-z0-9_]*'
 
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
-  ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.map { |a| a.sub(' ', '\\s+') }.join('|')})\\s+(#{IDENT})(?=[^a-z0-9_]|$)")
+  ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
 
-  READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s+(#{IDENT})(?=\\s|;|$)")
+  READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
   SEPARATOR = ' --%*@#~($-- '
 
-  QUOTED_OR_SPACE = /'(?:[^']|'')*'|"(?:[^"]|"")*"|\s+/
-
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR, :QUOTED_OR_SPACE
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :SEPARATOR
 
   # Initialize a new Stash with query caching.
   #
@@ -125,8 +123,9 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = normalized(query.is_a?(Array) ? query.join(' ') : query)
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+    pure = (query.is_a?(Array) ? query.join(' ') : query).strip
+    form = shape(pure)
+    if MODS_RE.match?(form) || /(^|\s)pg_[a-z_]+\(/.match?(form)
       modify(pure, params, result)
     else
       select(pure, params, result)
@@ -145,16 +144,13 @@ class Pgtk::Stash
 
   private
 
-  # Collapse every run of whitespace into one space and strip the ends,
-  # while leaving quoted literals and identifiers as they are, since their
-  # contents are data that PostgreSQL must receive unchanged. Only plain
-  # '' and "" quoting is recognized: after an E'' escape, a dollar-quoted
-  # body or a comment with a quote in it, the quotes that follow pair up
-  # the other way round, so some whitespace outside literals stays as it
-  # is, which is why the regular expressions above accept any run of it,
-  # and the spaces inside a later literal may still be collapsed.
-  def normalized(sql)
-    sql.gsub(QUOTED_OR_SPACE) { |m| m.start_with?("'", '"') ? m : ' ' }.strip
+  # The query with every run of whitespace collapsed into one space, which
+  # only the regular expressions that find its tables and its kind look at.
+  # PostgreSQL always gets the query as written, since the contents of its
+  # literals are data, and a quote may open a literal, a dollar-quoted body,
+  # an E'' string or a comment, which this collapse can't tell apart.
+  def shape(sql)
+    sql.gsub(/\s+/, ' ')
   end
 
   def queries
@@ -236,7 +232,7 @@ class Pgtk::Stash
   end
 
   def modify(pure, params, result)
-    tables = related(pure.scan(ALTS_RE).flatten)
+    tables = related(shape(pure).scan(ALTS_RE).flatten)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
@@ -270,11 +266,11 @@ class Pgtk::Stash
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
-      tables = pure.scan(READS_RE).flatten
+      tables = shape(pure).scan(READS_RE).flatten
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
-      cache(pure, key, params, result, ret, tables, marks) unless pure.match?(/\sNOW\(\)\s/)
+      cache(pure, key, params, result, ret, tables, marks) unless shape(pure).include?(' NOW() ')
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret
@@ -404,7 +400,7 @@ class Pgtk::Stash
   end
 
   def replenish(query)
-    tables = query.scan(READS_RE).flatten
+    tables = shape(query).scan(READS_RE).flatten
     tables.uniq!
     pinned = nil
     snapshot =
