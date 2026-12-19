@@ -73,6 +73,10 @@ class Pgtk::Stash
     retire: 15 * 60,
     retirement: 60
   )
+    { refill:, capping:, retirement: }.each do |name, interval|
+      next if interval.nil? || (interval.is_a?(Numeric) && interval.real? && interval.finite? && interval.positive?)
+      raise(ArgumentError, "#{name} must be a positive finite interval in seconds or nil, got #{interval.inspect}")
+    end
     @pool = pool
     @stash = stash
     @stash[:table_mod] ||= {}
