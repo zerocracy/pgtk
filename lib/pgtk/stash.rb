@@ -77,6 +77,7 @@ class Pgtk::Stash
     @stash = stash
     @stash[:table_mod] ||= {}
     @stash[:table_inflight] ||= {}
+    @stash[:transactions] ||= 0
     @loog = loog
     @entrance = entrance
     @refill = refill
@@ -133,8 +134,13 @@ class Pgtk::Stash
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
   def transaction
-    @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+    @entrance.with_write_lock { @stash[:transactions] += 1 }
+    begin
+      @pool.transaction do |t|
+        yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+      end
+    ensure
+      @entrance.with_write_lock { @stash[:transactions] -= 1 }
     end
   end
 
@@ -257,6 +263,7 @@ class Pgtk::Stash
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      return @pool.exec(pure, params, result) if @entrance.with_read_lock { @stash[:transactions].positive? }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -272,16 +279,10 @@ class Pgtk::Stash
         @stash[:tables][t].append(pure).uniq!
       end
       @stash[:queries][pure] ||= {}
-      existing = @stash[:queries][pure][key]
-      stillborn = tables.any? { |t| (cur = @stash[:table_mod][t]) && cur != marks[t] }
       entry = { ret:, params:, result:, used: Time.now }
-      entry[:stale] =
-        if existing && existing[:stale]
-          existing[:stale]
-        elsif stillborn
-          Time.now
-        end
-      entry.delete(:stale) if entry[:stale].nil?
+      if tables.any? { |t| @stash[:table_mod][t] != marks[t] || (@stash[:table_inflight][t] || 0).positive? }
+        entry[:stale] = Time.now
+      end
       @stash[:queries][pure][key] = entry
     end
   end
