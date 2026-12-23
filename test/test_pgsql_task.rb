@@ -114,6 +114,48 @@ class TestPgsqlTask < Pgtk::Test
     end
   end
 
+  def test_local_bootstrap_does_not_recreate_postgres
+    task = Pgtk::PgsqlTask.new(:local_bootstrap)
+    task.docker = :never
+    task.dbname = 'postgres'
+    commands = []
+    connection = Minitest::Mock.new
+    connection.expect(:close, nil)
+    Dir.mktmpdir do |dir|
+      task.dir = dir
+      task.stub(:qbash, ->(*args, **_options) { commands << args.first }) do
+        task.stub(:at_exit, ->(&block) {}) do
+          Process.stub(:spawn, 123) do
+            PG.stub(:connect, ->(**_options) { connection }) do
+              assert_equal(123, task.__send__(:localize, dir, nil, 54_321))
+            end
+          end
+        end
+      end
+    end
+    connection.verify
+    assert_equal(['initdb'], commands)
+  end
+
+  def test_uses_the_initial_postgres_database
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, 'cfg.yml')
+      Pgtk::PgsqlTask.new(:initial_postgres) do |t|
+        skip('This integration test needs local PostgreSQL') unless t.__send__(:detect, :local)
+        t.dir = File.join(dir, 'pgsql')
+        t.dbname = 'postgres'
+        t.docker = :never
+        t.yaml = file
+        t.quiet = true
+      end
+      Rake::Task[:initial_postgres].invoke
+      config = YAML.load_file(file).fetch('pgsql')
+      PG.connect(config.except('url')) do |conn|
+        assert_equal('postgres', conn.exec('SELECT current_database()').getvalue(0, 0))
+      end
+    end
+  end
+
   def test_not_quiet
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p3) do |t|
