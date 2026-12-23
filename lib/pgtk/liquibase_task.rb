@@ -101,7 +101,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
         '--define',
         "postgresql.version=#{@postgresql}",
         '--define',
-        Shellwords.escape("liquibase.searchPath=#{File.dirname(@master)}"),
+        'liquibase.searchPath=.',
         '--define',
         Shellwords.escape("liquibase.changeLogFile=#{old ? @master : File.basename(@master)}"),
         '--define',
