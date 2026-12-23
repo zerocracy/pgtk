@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/invalidation'
 require_relative 'stash_inheritance'
 
 # Database query cache implementation.
@@ -30,13 +31,15 @@ require_relative 'stash_inheritance'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Stash
+  include Invalidation
+
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
   MODS_RE = Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)")
 
   IDENT = '[a-z_][a-z0-9_]*'
 
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
-  ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
+  ALTS_RE = Regexp.new("(?<=^|[\\s;])(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)", Regexp::IGNORECASE)
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
@@ -58,11 +61,13 @@ class Pgtk::Stash
   # @param [Float] retirement Interval in seconds between retirement tasks
   # @param [Loog] loog Logger instance
   # @param [Concurrent::ReentrantReadWriteLock] entrance Read-write lock for thread-safe access
+  # @param [Hash, nil] changes Table changes to expire when a schema transaction finishes
   def initialize(
     pool,
     stash: { queries: {}, tables: {}, table_mod: {}, table_inflight: {} },
     loog: Loog::NULL,
     entrance: Concurrent::ReentrantReadWriteLock.new,
+    changes: nil,
     refill: 16,
     delay: 0,
     maxqueue: 128,
@@ -79,6 +84,8 @@ class Pgtk::Stash
     @stash[:inheritance] ||= {}
     @loog = loog
     @entrance = entrance
+    @changes = changes
+    @cascades = changes&.[](:catalog)
     @refill = refill
     @delay = delay
     @maxqueue = maxqueue
@@ -94,6 +101,7 @@ class Pgtk::Stash
   # @return [void]
   def start!
     @pool.start!
+    @entrance.with_write_lock { @stash[:schema_revision] ||= 0 }
     cascade!
     inheritance!
     launch!
@@ -121,7 +129,10 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    schema = structure(sql)
+    return modify(sql, params, result, schema:) if schema
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -134,8 +145,16 @@ class Pgtk::Stash
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
   def transaction
+    changes = { catalog: @cascades }
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
+      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance, changes:))
+    end
+  ensure
+    if changes[:tables]
+      @entrance.with_write_lock do
+        @stash[:schema_revision] += 1
+        invalidate(changes[:tables])
+      end
     end
   end
 
@@ -219,37 +238,6 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = related(pure.scan(ALTS_RE).flatten)
-    affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
-    @entrance.with_write_lock do
-      affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
-    end
-    begin
-      @pool.exec(pure, params, result).tap do
-        now = Time.now
-        @entrance.with_write_lock do
-          affected.each do |t|
-            @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
-            end
-          end
-        end
-      end
-    rescue StandardError
-      @entrance.with_write_lock do
-        affected.each { |t| @stash[:table_inflight][t] -= 1 }
-      end
-      raise
-    end
-  end
-
   def select(pure, params, result)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
@@ -305,7 +293,7 @@ class Pgtk::Stash
 
   # Discover ON DELETE CASCADE / ON UPDATE CASCADE foreign keys so that a
   # modify on the parent table also invalidates cached queries on children.
-  def cascade!
+  def cascade!(revision = @stash[:schema_revision])
     direct = Hash.new { |h, k| h[k] = [] }
     @pool.exec(<<~SQL).each { |r| direct[r['parent']] << r['child'] }
       SELECT tc.table_name AS child, ccu.table_name AS parent
@@ -320,7 +308,7 @@ class Pgtk::Stash
         AND (rc.delete_rule = 'CASCADE' OR rc.update_rule = 'CASCADE')
         AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
     SQL
-    @cascades = direct.keys.to_h { |p| [p, transitive(p, direct, []).uniq] }
+    @cascades = [revision, direct.keys.to_h { |p| [p, transitive(p, direct, []).uniq] }]
   end
 
   def transitive(parent, direct, seen)
