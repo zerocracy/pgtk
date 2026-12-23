@@ -67,7 +67,9 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
   end
 
   def validate(yml)
-    raise(ArgumentError, "YAML configuration is missing the 'pgsql' section") unless yml['pgsql']
+    raise(ArgumentError, 'YAML configuration must be a mapping') unless yml.is_a?(Hash)
+    raise(ArgumentError, "YAML configuration is missing the 'pgsql' section") unless yml.key?('pgsql')
+    raise(ArgumentError, "The 'pgsql' section must be a mapping") unless yml['pgsql'].is_a?(Hash)
     unless File.exist?(@master)
       raise(
         ArgumentError,
@@ -76,9 +78,9 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
         'https://docs.liquibase.com/concepts/changelogs/xml-format.html'
       )
     end
-    raise(ArgumentError, "The 'url' is not set in the config (YAML)") if yml['pgsql']['url'].nil?
-    raise(ArgumentError, "The 'user' is not set in the config (YAML)") if yml['pgsql']['user'].nil?
-    raise(ArgumentError, "The 'password' is not set in the config (YAML)") if yml['pgsql']['password'].nil?
+    %w[url user password].each do |key|
+      raise(ArgumentError, "The '#{key}' is not set in the config (YAML)") if yml['pgsql'][key].nil?
+    end
   end
 
   def migrate(yml)
