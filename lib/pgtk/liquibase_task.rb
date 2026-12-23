@@ -57,13 +57,10 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
   def config
     yml = @yaml
     return yml if yml.is_a?(Hash)
-    YAML.load_file(
-      if @yaml.is_a?(Array)
-        @yaml.drop_while { |f| !File.exist?(f) }.first
-      else
-        @yaml
-      end
-    )
+    return YAML.load_file(yml) unless yml.is_a?(Array)
+    file = yml.find { |candidate| File.file?(candidate) }
+    raise(ArgumentError, "No YAML configuration file found among #{yml.join(', ')}") unless file
+    YAML.load_file(file)
   end
 
   def validate(yml)
