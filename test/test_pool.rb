@@ -415,6 +415,21 @@ class TestPool < Pgtk::Test
     end
   end
 
+  def test_validates_after_clock_rollback
+    fake_config do |f|
+      pool = Pgtk::Pool.new(Pgtk::Wire::Yaml.new(f), max: 1, idle: 0)
+      pool.start!
+      stale = pool.instance_variable_get(:@pool).instance_variable_get(:@items).first
+      stale.define_singleton_method(:exec) do |*_args|
+        raise(PG::ConnectionBad, 'idle connection lost')
+      end
+      Time.stub(:now, Time.now - 3600) do
+        assert_equal('42', pool.exec('SELECT 42 AS n')[0]['n'])
+      end
+      assert_predicate(stale, :finished?)
+    end
+  end
+
   def test_reconnects_on_pg_reboot
     port = RandomPort::Pool::SINGLETON.acquire
     Dir.mktmpdir do |dir|

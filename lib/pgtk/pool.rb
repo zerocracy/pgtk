@@ -231,7 +231,9 @@ class Pgtk::Pool
         raise(e)
       end
     ensure
-      conn.instance_variable_set(:@pgtk_last_used, Time.now) if @idle && !conn.finished?
+      if @idle && !conn.finished?
+        conn.instance_variable_set(:@pgtk_last_used, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+      end
       @pool.push(conn)
     end
   end
@@ -248,12 +250,14 @@ class Pgtk::Pool
   def stale(conn)
     return if @idle.nil?
     last = conn.instance_variable_get(:@pgtk_last_used)
-    return if last.nil? || Time.now - last < @idle
+    return if last.nil?
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - last
+    return if elapsed < @idle
     begin
       conn.exec('SELECT 1')
       nil
     rescue StandardError => e
-      "validation failed after #{last.ago} idle: #{e.message.strip}"
+      "validation failed after #{elapsed.round(3)}s idle: #{e.message.strip}"
     end
   end
 
