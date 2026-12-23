@@ -19,6 +19,45 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestRetry < Pgtk::Test
+  def test_retries_large_object_reads
+    [
+      'SELECT lo_get(42)',
+      "SELECT 'lo_from_bytea(0, 1)' AS info",
+      'SELECT 1 -- lo_create(0)',
+      'SELECT $$lo_unlink(1)$$',
+      'SELECT 1 /* outer /* lo_put(1,2,3) */ comment */'
+    ].each do |sql|
+      attempts = 0
+      wire = Object.new
+      wire.define_singleton_method(:exec) do |_query|
+        attempts += 1
+        raise(PG::ConnectionBad, 'lost reply') if attempts == 1
+        'data'
+      end
+      assert_equal('data', Pgtk::Retry.new(wire).exec(sql))
+      assert_equal(2, attempts)
+    end
+  end
+
+  def test_lost_large_object_reply_is_not_replayed
+    fake_pool do |pool|
+      created = []
+      wire = Object.new
+      wire.define_singleton_method(:exec) do |sql, *args|
+        created << pool.exec(sql, *args).first['oid']
+        raise(PG::ConnectionBad, 'reply lost after commit')
+      end
+      retrier = Pgtk::Retry.new(wire, attempts: 2)
+      assert_raises(PG::ConnectionBad) do
+        retrier.exec(['SELECT pg_catalog.LO_FROM_BYTEA /* allocate */', '(0, $1) AS oid'], ['sample'])
+      end
+      assert_equal(1, created.size)
+      assert_equal('sample', pool.exec("SELECT convert_from(lo_get($1), 'UTF8') AS data", created).first['data'])
+    ensure
+      created.each { |oid| pool.exec('SELECT lo_unlink($1)', [oid]) }
+    end
+  end
+
   def test_takes_version
     fake_pool do |pool|
       refute_nil(Pgtk::Retry.new(pool).version)

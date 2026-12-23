@@ -51,6 +51,15 @@ require_relative 'impatient'
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
 
+  LARGE_WRITE = /\A"?(?:lo_(?:creat|create|from_bytea|import|put|unlink|truncate(?:64)?)|lowrite)"?\z/i
+  SQL_TOKEN = %r{
+    --[^\r\n]* | (?<comment>/\*(?:[^*/]++|/(?!\*)|\*(?!/)|\g<comment>)*\*/) |
+    (?<tag>\$(?:[[:alpha:]_][[:alnum:]_]*)?\$).*?\k<tag> |
+    [eE]'(?:''|\\.|[^'\\])*' | '(?:''|[^'])*' | "(?:""|[^"])*" |
+    [[:alpha:]_][[:alnum:]_$]* | \S
+  }mx
+  private_constant :LARGE_WRITE, :SQL_TOKEN
+
   # Constructor.
   #
   # @param [Pgtk::Pool] pool The pool to decorate
@@ -102,6 +111,7 @@ class Pgtk::Retry
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
       raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) if mutating?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -115,6 +125,20 @@ class Pgtk::Retry
   # @return [Object] Result of the block
   def transaction(&)
     @pool.transaction(&)
+  end
+
+  private
+
+  def mutating?(query)
+    return false unless /lo_|lowrite/i.match?(query)
+    function = false
+    query.scan(SQL_TOKEN) do
+      token = Regexp.last_match(0)
+      next if token.start_with?('--', '/*')
+      return true if function && token == '('
+      function = LARGE_WRITE.match?(token)
+    end
+    false
   end
 end
 
