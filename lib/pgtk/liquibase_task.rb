@@ -82,40 +82,37 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
   end
 
   def migrate(yml)
-    pom = File.expand_path(File.join(__dir__, '../../resources/pom.xml'))
-    old = @liquibase.match?(/^[1-3]\..+$/)
-    url = yml['pgsql']['url']
-    username = yml['pgsql']['user']
-    password = yml['pgsql']['password']
-    Dir.chdir(File.dirname(@master)) do
-      qbash(
-        'mvn', 'verify',
-        '--errors',
-        '--batch-mode',
-        '--fail-fast',
-        @quiet ? '--quiet' : '--debug',
-        '--file',
-        Shellwords.escape(pom),
-        '--define',
-        "liquibase.version=#{@liquibase}",
-        '--define',
-        "postgresql.version=#{@postgresql}",
-        '--define',
-        Shellwords.escape("liquibase.searchPath=#{File.dirname(@master)}"),
-        '--define',
-        Shellwords.escape("liquibase.changeLogFile=#{old ? @master : File.basename(@master)}"),
-        '--define',
-        Shellwords.escape("liquibase.url=#{url}"),
-        '--define',
-        Shellwords.escape("liquibase.username=#{username}"),
-        '--define',
-        Shellwords.escape("liquibase.password=#{password}"),
-        '--define',
-        Shellwords.escape("liquibase.contexts=#{@contexts}"),
-        stdout: @quiet ? Loog::NULL : Loog::REGULAR,
-        stderr: Loog::REGULAR
-      )
-    end
+    dir = File.dirname(@master)
+    qbash(
+      'mvn', 'verify',
+      '--errors',
+      '--batch-mode',
+      '--fail-fast',
+      @quiet ? '--quiet' : '--debug',
+      '--file',
+      Shellwords.escape(File.expand_path('../../resources/pom.xml', __dir__)),
+      '--define',
+      "liquibase.version=#{@liquibase}",
+      '--define',
+      "postgresql.version=#{@postgresql}",
+      '--define',
+      Shellwords.escape("liquibase.searchPath=#{dir}"),
+      '--define',
+      Shellwords.escape(
+        "liquibase.changeLogFile=#{@liquibase.match?(/^[1-3]\..+$/) ? @master : File.basename(@master)}"
+      ),
+      '--define',
+      Shellwords.escape("liquibase.url=#{yml['pgsql']['url']}"),
+      '--define',
+      Shellwords.escape("liquibase.username=#{yml['pgsql']['user']}"),
+      '--define',
+      Shellwords.escape("liquibase.password=#{yml['pgsql']['password']}"),
+      '--define',
+      Shellwords.escape("liquibase.contexts=#{@contexts}"),
+      chdir: dir,
+      stdout: @quiet ? Loog::NULL : Loog::REGULAR,
+      stderr: Loog::REGULAR
+    )
   end
 
   def dump(yml)
@@ -126,17 +123,15 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     raise(ArgumentError, 'You set docker to :always, but Docker is not installed') if @docker == :always && !docker
     password = yml['pgsql']['password']
     host = yml.dig('pgsql', 'host')
-    Dir.chdir(File.dirname(@schema)) do
-      File.write(
-        @schema,
-        if (local && @docker != :always) || @docker == :never
-          pgdump(yml, host, password)
-        else
-          host = donce_host if OS.mac? && ['localhost', '127.0.0.1'].include?(host)
-          dockerdump(yml, host, password)
-        end
-      )
-    end
+    File.write(
+      @schema,
+      if (local && @docker != :always) || @docker == :never
+        pgdump(yml, host, password)
+      else
+        host = donce_host if OS.mac? && ['localhost', '127.0.0.1'].include?(host)
+        dockerdump(yml, host, password)
+      end
+    )
   end
 
   def pgdump(yml, host, password)
@@ -148,6 +143,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
       '-d', Shellwords.escape(yml.dig('pgsql', 'dbname')),
       '-n', 'public',
       '--schema-only',
+      chdir: File.dirname(@schema),
       env: { 'PGPASSWORD' => password },
       stdout: @quiet ? Loog::NULL : Loog::REGULAR,
       stderr: Loog::REGULAR

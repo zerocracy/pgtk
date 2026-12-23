@@ -10,7 +10,7 @@ PATH
       logger (~> 1.7)
       loog (~> 0.6)
       pg (~> 1.1)
-      qbash (~> 0.4)
+      qbash (~> 0.7)
       random-port (~> 0.7)
       tago (~> 0.1)
       waitutil (~> 0.2)
