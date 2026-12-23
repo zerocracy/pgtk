@@ -42,6 +42,11 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
 
   def inspect(errors, file)
     doc = Nokogiri::XML(File.open(file))
+    namespace = doc.root&.namespace&.href
+    if namespace && !%r{\Ahttp://www\.liquibase\.org/xml/ns/dbchangelog(?:/1\.\d)?\z}.match?(namespace)
+      (errors[file] ||= []) << "Unexpected Liquibase changelog namespace #{namespace.inspect}"
+      return
+    end
     doc.remove_namespaces!
     path = doc.at_xpath('databaseChangeLog')&.attr('logicalFilePath')&.to_s
     on(errors, file) do
