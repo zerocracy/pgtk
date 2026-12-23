@@ -195,18 +195,19 @@ class Pgtk::Pool
       begin
         yield(t).tap { t.exec('COMMIT') }
       ensure
-        if c.transaction_status != PG::Constants::PQTRANS_IDLE
-          begin
-            t.exec('ROLLBACK')
-          rescue StandardError => e
-            @log.warn("Failed to rollback transaction: #{e.message}")
-          end
-        end
+        rollback(c, t)
       end
     end
   end
 
   private
+
+  def rollback(conn, txn)
+    return if conn.finished? || conn.transaction_status == PG::Constants::PQTRANS_IDLE
+    txn.exec('ROLLBACK')
+  rescue StandardError => e
+    @log.warn("Failed to rollback transaction: #{e.message}")
+  end
 
   def connect
     conn = @pool.pop
