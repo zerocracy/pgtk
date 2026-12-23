@@ -447,6 +447,33 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_refills_after_nonlocal_exit
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(
+        HookedPool.new(
+          pool,
+          lambda do |q|
+            throw(:written, :done) if q.start_with?('INSERT')
+          end
+        ),
+        refill: nil, capping: nil, retirement: nil
+      )
+      stash.start!
+      query = 'SELECT title FROM book'
+      first = stash.exec(query)
+      assert_empty(first)
+      assert_raises(PG::UndefinedColumn) { stash.exec('UPDATE book SET missing = 1') }
+      assert_same(first, stash.exec(query))
+      assert_equal(:done, catch(:written) { stash.exec('INSERT INTO book (title) VALUES ($1)', ['New']) })
+      assert_equal(pool.exec(query), stash.exec(query))
+      stash.__send__(:replenish, query)
+      workers = stash.instance_variable_get(:@tpool)
+      workers.shutdown
+      assert(workers.wait_for_termination(10))
+      assert_same(stash.exec(query), stash.exec(query))
+    end
+  end
+
   def test_refill_skips_when_modify_in_flight
     fake_pool do |real_pool|
       selected = Concurrent::Event.new

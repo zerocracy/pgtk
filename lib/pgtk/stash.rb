@@ -216,6 +216,8 @@ class Pgtk::Stash
     items
   end
 
+  # Release each write reservation even when a decorator exits nonlocally
+  # after the server has committed the statement.
   def modify(pure, params, result)
     tables = pure.scan(ALTS_RE).flatten
     tables.uniq!
@@ -224,27 +226,26 @@ class Pgtk::Stash
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin
-      @pool.exec(pure, params, result).tap do
-        now = Time.now
-        @entrance.with_write_lock do
-          affected.each do |t|
-            @stash[:table_inflight][t] -= 1
-            old = @stash[:table_mod][t]
-            stamp = old && old > now ? old : now
-            @stash[:table_mod][t] = stamp
-            @stash[:tables][t]&.each do |q|
-              @stash[:queries][q]&.each_key do |key|
-                @stash[:queries][q][key][:stale] = stamp
-              end
+      @pool.exec(pure, params, result)
+    rescue StandardError
+      failed = true
+      raise
+    ensure
+      now = Time.now
+      @entrance.with_write_lock do
+        affected.each do |t|
+          @stash[:table_inflight][t] -= 1
+          next if failed
+          old = @stash[:table_mod][t]
+          stamp = old && old > now ? old : now
+          @stash[:table_mod][t] = stamp
+          @stash[:tables][t]&.each do |q|
+            @stash[:queries][q]&.each_key do |key|
+              @stash[:queries][q][key][:stale] = stamp
             end
           end
         end
       end
-    rescue StandardError
-      @entrance.with_write_lock do
-        affected.each { |t| @stash[:table_inflight][t] -= 1 }
-      end
-      raise
     end
   end
 
