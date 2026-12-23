@@ -42,7 +42,7 @@ require_relative '../pgtk'
 #       t.exec('UPDATE large_table SET processed = true')
 #       t.exec('DELETE FROM queue WHERE processed = true')
 #     end
-#   rescue PG::QueryCanceled
+#   rescue Pgtk::Impatient::TooSlow
 #     puts "Transaction timed out"
 #   end
 #
@@ -136,14 +136,16 @@ class Pgtk::Impatient
   #
   # @yield [Object] Yields a transaction object that responds to +exec+
   # @return [Object] Result of the block
+  # @raise [TooSlow] If PostgreSQL cancels a statement in the transaction
   def transaction
     @pool.transaction do |t|
       ms = [Integer(@timeout * 1000), 1].max
       t.exec("SET LOCAL statement_timeout = #{ms}")
       t.exec("SET LOCAL idle_in_transaction_session_timeout = #{ms}")
-      yield(t)
+      yield(Txn.new(t, @timeout))
     end
   end
 end
 
 require_relative 'impatient/too_slow'
+require_relative 'impatient/txn'
