@@ -14,6 +14,27 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestLiquicheckTask < Pgtk::Test
+  def test_with_duplicate_changesets
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'Rakefile'), rakefile)
+      file = '001-migrate.xml'
+      doc = Nokogiri::XML(migration(logical_file_path: file, id: '001', author: 'alice'))
+      first = doc.at_xpath('//*[local-name()="changeSet"]')
+      second = first.dup
+      second['author'] = 'bob'
+      first.add_next_sibling(second)
+      path = File.join(dir, file)
+      File.write(path, doc.to_xml)
+      command = "cd #{Shellwords.escape(dir)} && bundle exec rake liquicheck"
+      assert_equal(0, qbash(command, accept: nil, both: true).last)
+      first.add_next_sibling(first.dup)
+      File.write(path, doc.to_xml)
+      out, status = qbash(command, accept: nil, both: true)
+      assert_equal(1, status, out)
+      assert_match(/duplicate changeSet.*001.*alice/i, out)
+    end
+  end
+
   def test_simple
     Dir.mktmpdir do |dir|
       populate(dir, simple)
