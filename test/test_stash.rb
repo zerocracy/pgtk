@@ -43,6 +43,18 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_rejects_bad_timer_intervals
+    %i[refill capping retirement].each do |option|
+      [0, -1, Float::NAN, Float::INFINITY, '10'].each do |interval|
+        assert_includes(
+          assert_raises(ArgumentError) { Pgtk::Stash.new(Object.new, option => interval) }.message,
+          option.to_s
+        )
+      end
+    end
+    assert_instance_of(Pgtk::Stash, Pgtk::Stash.new(Object.new, refill: 0.1, capping: nil, retirement: nil))
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
