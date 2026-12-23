@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/line_comments'
 require_relative 'stash_inheritance'
 
 # Database query cache implementation.
@@ -121,11 +122,13 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    shape = LineComments.normalized(sql)
+    pure = sql.include?('--') ? sql : shape
+    if MODS_RE.match?(shape) || /(^|\s)pg_[a-z_]+\(/.match?(shape)
+      modify(pure, params, result, shape)
     else
-      select(pure, params, result)
+      select(pure, params, result, shape)
     end
   end
 
@@ -219,8 +222,8 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = related(pure.scan(ALTS_RE).flatten)
+  def modify(pure, params, result, shape)
+    tables = related(shape.scan(ALTS_RE).flatten)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
@@ -250,11 +253,11 @@ class Pgtk::Stash
     end
   end
 
-  def select(pure, params, result)
+  def select(pure, params, result, shape)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
-      tables = pure.scan(READS_RE).flatten
+      tables = shape.scan(READS_RE).flatten
       tables.uniq!
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
@@ -388,7 +391,7 @@ class Pgtk::Stash
   end
 
   def replenish(query)
-    tables = query.scan(READS_RE).flatten
+    tables = LineComments.normalized(query).scan(READS_RE).flatten
     tables.uniq!
     pinned = nil
     snapshot =
