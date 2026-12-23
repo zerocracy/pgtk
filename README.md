@@ -284,6 +284,13 @@ stash = Pgtk::Stash.new(
 )
 ```
 
+Repeated reads normally return the same cached row objects. If callers edit
+rows or their string values, use `Pgtk::Stash.new(pgsql, copy: true)` to give
+each read its own mutable result. This also applies inside `stash.transaction`.
+Copying allocates new result containers and values on each read. Arrays,
+hashes and structs are copied recursively. Other custom decoded objects
+use their Ruby `dup` behavior.
+
 `Stash` automatically caches read queries and invalidates the cache
 when tables are modified:
 
