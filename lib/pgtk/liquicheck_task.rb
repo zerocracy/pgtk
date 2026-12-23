@@ -35,13 +35,13 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
     raise(ArgumentError, "Option 'pattern' is mandatory") if !@pattern || @pattern.empty?
     errors = {}
     Dir[File.join(File.expand_path(File.join(Dir.pwd, @dir)), @pattern)].each do |file|
-      inspect(errors, file)
+      inspect(errors, file) if File.file?(file)
     end
     report(errors)
   end
 
   def inspect(errors, file)
-    doc = Nokogiri::XML(File.open(file))
+    doc = File.open(file) { |io| Nokogiri::XML(io) }
     doc.remove_namespaces!
     path = doc.at_xpath('databaseChangeLog')&.attr('logicalFilePath')&.to_s
     on(errors, file) do
