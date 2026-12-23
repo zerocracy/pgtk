@@ -30,13 +30,16 @@ class Pgtk::Wire::Yaml
   def connection
     raise(ArgumentError, "The file #{@file.inspect} not found") unless File.exist?(@file)
     cfg = ::YAML.load_file(@file)
-    raise(ArgumentError, "The node '#{@node}' not found in YAML file #{@file.inspect}") unless cfg[@node]
+    raise(ArgumentError, "The root of YAML file #{@file.inspect} must be a mapping") unless cfg.is_a?(Hash)
+    raise(ArgumentError, "The node '#{@node}' not found in YAML file #{@file.inspect}") unless cfg.key?(@node)
+    node = cfg[@node]
+    raise(ArgumentError, "The node '#{@node}' in YAML file #{@file.inspect} must be a mapping") unless node.is_a?(Hash)
     Pgtk::Wire::Direct.new(
-      host: cfg[@node]['host'],
-      port: cfg[@node]['port'],
-      dbname: cfg[@node]['dbname'],
-      user: cfg[@node]['user'],
-      password: cfg[@node]['password']
+      host: node['host'],
+      port: node['port'],
+      dbname: node['dbname'],
+      user: node['user'],
+      password: node['password']
     ).connection
   end
 end
