@@ -86,6 +86,29 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_reads_current_schema
+    fake_pool do |pool|
+      pool.exec('CREATE SCHEMA archive')
+      stash = Pgtk::Stash.new(pool)
+      query = 'SELECT current_schema AS origin, count(*) FROM book'
+      stash.exec('SET search_path TO public')
+      assert_equal('public', stash.exec(query).first['origin'])
+      stash.exec('SET search_path TO archive, public')
+      assert_equal('archive', stash.exec(query).first['origin'])
+    end
+  end
+
+  def test_reads_schema_functions_without_a_table
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      stash.exec('SET search_path TO public')
+      assert_equal('public', stash.exec('SELECT CURRENT_SCHEMA() AS origin').first['origin'])
+      assert_equal('{public}', stash.exec('SELECT pg_catalog."current_schemas"($1) AS names', [false]).first['names'])
+      literal = "SELECT 'current_schema' AS origin, count(*) FROM book"
+      assert_same(stash.exec(literal), stash.exec(literal))
+    end
+  end
+
   def test_cache_invalidation
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)

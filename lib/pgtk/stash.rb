@@ -251,6 +251,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if schema?(pure)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
@@ -262,6 +263,11 @@ class Pgtk::Stash
     end
     bump(pure, key) if @stash.dig(:queries, pure, key)
     ret
+  end
+
+  def schema?(sql)
+    return false unless /\bcurrent_schemas?\b/i.match?(sql)
+    %r{--|/\*|\\|\$\w*\$}.match?(sql) || /\bcurrent_schemas?\b/i.match?(sql.gsub(/'(?:''|[^'])*'/, ' '))
   end
 
   def cache(pure, key, params, result, ret, tables, marks)
