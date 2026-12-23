@@ -60,6 +60,21 @@ class TestLiquibaseTask < Pgtk::Test
     end
   end
 
+  def test_directory_as_master
+    Dir.mktmpdir do |dir|
+      task =
+        Pgtk::LiquibaseTask.new(:lb_directory) do |t|
+          t.master = dir
+          t.yaml = { 'pgsql' => { 'url' => 'jdbc:postgresql:test', 'user' => 'test', 'password' => '' } }
+        end
+      task.stub(:migrate, ->(_) { flunk('Liquibase must not run on a directory') }) do
+        error = assert_raises(ArgumentError) { Rake::Task['lb_directory'].invoke }
+        assert_includes(error.message, dir)
+        assert_includes(error.message, 'regular file')
+      end
+    end
+  end
+
   def test_with_invalid_master_file
     Pgtk::LiquibaseTask.new(:lb) do |t|
       t.master = 'the-file-doesnt-exist.xml'
