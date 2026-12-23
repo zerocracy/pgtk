@@ -223,6 +223,7 @@ class Pgtk::Pool
       begin
         yield(conn)
       rescue StandardError => e
+        raise unless e.is_a?(PG::Error) || cause(conn) || probe(conn)
         begin
           conn = renew(conn, "query failed: #{e.message.strip}")
         rescue StandardError => re
@@ -249,12 +250,15 @@ class Pgtk::Pool
     return if @idle.nil?
     last = conn.instance_variable_get(:@pgtk_last_used)
     return if last.nil? || Time.now - last < @idle
-    begin
-      conn.exec('SELECT 1')
-      nil
-    rescue StandardError => e
-      "validation failed after #{last.ago} idle: #{e.message.strip}"
-    end
+    failure = probe(conn)
+    "validation failed after #{last.ago} idle: #{failure}" if failure
+  end
+
+  def probe(conn)
+    conn.exec('SELECT 1')
+    nil
+  rescue StandardError => e
+    e.message.strip
   end
 
   def info(conn)
