@@ -63,7 +63,7 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
     context = node.attr('context')&.to_s
     on(errors, file) do
       demand(id, 'ID is empty')
-      confirm(id, /[-a-z]+/, "ID #{id.inspect} has no suffix in #{context} context") if context
+      confirm(id, /[-a-z]+\z/, "ID #{id.inspect} has no suffix in #{context} context") if context
     end
     on(errors, file) do
       demand(author, 'author is empty')
