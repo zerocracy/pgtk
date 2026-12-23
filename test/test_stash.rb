@@ -97,6 +97,20 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_invalidates_after_conditional_table_changes
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool)
+      stash.exec('CREATE TABLE inventory (quantity INT)')
+      stash.exec('INSERT INTO inventory VALUES (3)')
+      query = 'SELECT * FROM inventory'
+      assert_equal([{ 'quantity' => '3' }], stash.exec(query))
+      stash.exec('ALTER TABLE IF EXISTS inventory ADD COLUMN sold INT DEFAULT 1')
+      assert_equal([{ 'quantity' => '3', 'sold' => '1' }], stash.exec(query))
+      stash.exec('alter table if exists only inventory rename sold to delivered')
+      assert_equal([{ 'quantity' => '3', 'delivered' => '1' }], stash.exec(query))
+    end
+  end
+
   def test_invalidates_cache_for_underscored_table
     fake_pool do |pool|
       pool.exec('CREATE TABLE user_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
