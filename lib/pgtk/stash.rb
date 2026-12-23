@@ -37,10 +37,11 @@ class Pgtk::Stash
 
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
+  SETTING_TARGET_RE = Regexp.new(ALTS_RE.source, Regexp::IGNORECASE)
 
   READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
 
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :SETTING_TARGET_RE, :READS_RE
 
   # Initialize a new Stash with query caching.
   #
@@ -121,12 +122,15 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
-    if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
-      modify(pure, params, result)
-    else
-      select(pure, params, result)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    pure = sql.gsub(/\s+/, ' ').strip
+    if SessionSettings.match?(sql)
+      tables = pure.scan(SETTING_TARGET_RE).map { |(name)| name.downcase }
+      return @pool.exec(sql, params, result) if tables.empty?
+      return modify(sql, params, result, tables)
     end
+    return modify(pure, params, result) if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
+    select(pure, params, result)
   end
 
   # Execute a database transaction.
@@ -219,14 +223,14 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = related(pure.scan(ALTS_RE).flatten)
+  def modify(sql, params, result, tables = sql.scan(ALTS_RE).flatten)
+    tables = related(tables)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin
-      @pool.exec(pure, params, result).tap do
+      @pool.exec(sql, params, result).tap do
         now = Time.now
         @entrance.with_write_lock do
           affected.each do |t|
@@ -418,3 +422,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/session_settings'
