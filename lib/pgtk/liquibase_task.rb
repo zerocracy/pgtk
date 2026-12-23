@@ -11,6 +11,7 @@ require 'qbash'
 require 'rake'
 require 'rake/tasklib'
 require 'shellwords'
+require 'uri'
 require 'yaml'
 require_relative '../pgtk'
 
@@ -50,8 +51,35 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     yml = config
     @master = File.expand_path(@master)
     validate(yml)
+    destination = endpoint(yml) if @schema
     migrate(yml)
-    dump(yml) if @schema
+    dump(destination) if @schema
+  end
+
+  # Resolve the dump endpoint before allowing Liquibase to change the database.
+  def endpoint(yml)
+    cfg = yml.fetch('pgsql')
+    missing = %w[host port dbname].select { |key| cfg[key].to_s.empty? }
+    return yml if missing.empty?
+    location, query = cfg.fetch('url').delete_prefix('jdbc:postgresql:').split('?', 2)
+    message = "Set pgsql.#{missing.join(', pgsql.')} for the schema dump"
+    raise(ArgumentError, message) unless cfg['url'].start_with?('jdbc:postgresql:')
+    properties = URI.decode_www_form(query.to_s).to_h
+    raise(ArgumentError, message) if properties.keys.intersect?(%w[socketFactory PGHOST PGPORT PGDBNAME service])
+    uri = URI.parse("postgresql:#{location}")
+    raise(ArgumentError, message) if uri.host&.include?(',') || uri.userinfo || uri.fragment
+    db = URI.decode_www_form_component(uri.opaque || uri.path.to_s.delete_prefix('/'))
+    yml.merge(
+      'pgsql' => cfg.merge(
+        {
+          'host' => uri.hostname || 'localhost',
+          'port' => uri.port || 5432,
+          'dbname' => db.empty? ? properties.fetch('user', cfg.fetch('user')) : db
+        }.slice(*missing)
+      )
+    )
+  rescue URI::InvalidURIError
+    raise(ArgumentError, message)
   end
 
   def config
