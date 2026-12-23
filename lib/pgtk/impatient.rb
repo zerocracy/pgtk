@@ -104,17 +104,28 @@ class Pgtk::Impatient
   # @param [Array] args List of arguments
   # @return [Array] Result rows
   # @raise [TooSlow] If the query takes too long
-  def exec(query, *args)
+  def exec(query, *args, &)
     sql = query.is_a?(Array) ? query.join(' ') : query
-    return @pool.exec(sql, *args) if @off.any? { |re| re.match?(sql) }
+    return @pool.exec(sql, *args, &) if @off.any? { |re| re.match?(sql) }
+    cancellation = nil
     start = Time.now
     ms = [Integer(@timeout * 1000), 1].max
     begin
       @pool.transaction do |t|
         t.exec("SET LOCAL statement_timeout = #{ms}")
-        t.exec(sql, *args)
+        if block_given?
+          t.exec(sql, *args) do |rows|
+            yield(rows)
+          rescue PG::QueryCanceled => e
+            cancellation = e
+            raise
+          end
+        else
+          t.exec(sql, *args)
+        end
       end
-    rescue PG::QueryCanceled
+    rescue PG::QueryCanceled => e
+      raise if e.equal?(cancellation)
       raise(
         TooSlow, [
           'SQL query',
