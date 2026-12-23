@@ -26,8 +26,8 @@ require_relative 'impatient'
 #   # SELECT queries are automatically retried on failure
 #   begin
 #     retry_pool.exec('SELECT * FROM users WHERE id = $1', [42])
-#   rescue PG::Error => e
-#     puts "Query failed after 3 attempts: #{e.message}"
+#   rescue Pgtk::Retry::Exhausted => e
+#     puts "Query failed after 3 attempts: #{e.cause.message}"
 #   end
 #
 #   # Non-SELECT queries are not retried

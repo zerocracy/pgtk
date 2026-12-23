@@ -336,7 +336,8 @@ Key features:
 1. Retries happen immediately, except on `PG::ConnectionBad`,
    where an exponential backoff (50ms, 200ms, 1s) is applied
    between attempts to avoid amplifying upstream login storms
-1. The original error is raised after all retry attempts are exhausted
+1. When all attempts fail, `Pgtk::Retry::Exhausted` is raised.
+   Its `cause` is the exception from the final attempt.
 1. Works seamlessly with other decorators like `Pgtk::Spy` and `Pgtk::Impatient`
 
 ## Some Examples
