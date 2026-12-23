@@ -40,6 +40,21 @@ class TestImpatient < Pgtk::Test
     end
   end
 
+  def test_timeout_counts_sql_parameters
+    fake_pool do |pool|
+      impatient = Pgtk::Impatient.new(pool, 0.025)
+      refute_includes(
+        assert_raises(Pgtk::Impatient::TooSlow) { impatient.exec('SELECT pg_sleep(1)', [], 1) }.message, 'argument'
+      )
+      assert_includes(
+        assert_raises(Pgtk::Impatient::TooSlow) do
+          impatient.exec('SELECT pg_sleep(1), $1::int, $2::int, $3::int', [1, 2, 3], 0)
+        end.message,
+        'with 3 arguments'
+      )
+    end
+  end
+
   def test_skips_by_regex
     fake_pool do |pool|
       Pgtk::Impatient.new(pool, 0.01, /^SELECT.*$/).exec(
