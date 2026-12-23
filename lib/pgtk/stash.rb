@@ -38,9 +38,10 @@ class Pgtk::Stash
   ALTS = ['UPDATE', 'INSERT INTO', 'DELETE FROM', 'TRUNCATE', 'ALTER TABLE', 'DROP TABLE'].freeze
   ALTS_RE = Regexp.new("(?<=^|\\s)(?:#{ALTS.join('|')})\\s(#{IDENT})(?=[^a-z0-9_]|$)")
 
-  READS_RE = Regexp.new("(?<=^|\\s)(?:FROM|JOIN)\\s(#{IDENT})(?=\\s|;|$)")
+  READS_RE = Regexp.new("(?:(?<=^|\\s)(?:FROM|JOIN)|\\ATABLE)\\s(#{IDENT})(?=\\s|;|$)")
+  PLAIN_TABLE = /\ATABLE #{IDENT};?\z/
 
-  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE
+  private_constant :MODS, :ALTS, :IDENT, :MODS_RE, :ALTS_RE, :READS_RE, :PLAIN_TABLE
 
   # Initialize a new Stash with query caching.
   #
@@ -124,6 +125,8 @@ class Pgtk::Stash
     pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
+    elsif /\bTABLE\b/i.match?(pure) && !PLAIN_TABLE.match?(pure)
+      @pool.exec(pure, params, result)
     else
       select(pure, params, result)
     end
