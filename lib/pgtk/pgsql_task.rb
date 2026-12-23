@@ -187,10 +187,8 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     ].join(' ')
     pid = Process.spawn(cmd, $stdout => File.join(home, 'stdout.txt'), $stderr => File.join(home, 'stderr.txt'))
     File.write(File.join(@dir, 'pid'), pid)
-    at_exit do
-      qbash("kill -TERM #{Shellwords.escape(pid)}", stdout:)
-      puts("PostgreSQL killed in PID #{pid}") unless @quiet
-    end
+    waiter = Process.detach(pid)
+    at_exit { halt(waiter, stdout) }
     begin
       WaitUtil.wait_for_condition('PG in local', timeout_sec: 10, delay_sec: 0.1) do
         PG.connect(
@@ -215,5 +213,14 @@ class Pgtk::PgsqlTask < Rake::TaskLib
       stdout:
     )
     pid
+  end
+
+  # Stop the server that +waiter+ watches, unless it has exited already,
+  # since its PID may belong to another process by then. It may still exit
+  # right before the signal, which is no failure.
+  def halt(waiter, stdout)
+    return unless waiter.alive?
+    qbash("kill -TERM #{Shellwords.escape(waiter.pid)}", stdout:, accept: nil)
+    puts("PostgreSQL killed in PID #{waiter.pid}") unless @quiet
   end
 end

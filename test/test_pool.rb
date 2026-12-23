@@ -437,6 +437,8 @@ class TestPool < Pgtk::Test
         sleep(0.1)
         retry
       end
+    ensure
+      stop(File.join(dir, 'pgsql'))
     end
   end
 
