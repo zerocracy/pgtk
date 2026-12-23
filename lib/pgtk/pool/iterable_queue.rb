@@ -33,22 +33,23 @@ class Pgtk::Pool::IterableQueue
     @condition = ConditionVariable.new
   end
 
-  def push(item)
+  # Add an item, return a borrowed item, or replace the item originally borrowed.
+  def push(item, replaced: item)
     @mutex.synchronize do
-      if @items.size < @size
-        @items << item
-        @taken << false
-        @free << (@items.size - 1)
-      else
-        index = @items.index(item)
-        if index.nil?
-          index = @taken.index(true)
-          raise(StandardError, 'No taken slot found') if index.nil?
-          @items[index] = item
-        end
-        @taken[index] = false
-        @free << index
+      if !item.equal?(replaced) && @items.any? { |current| current.equal?(item) }
+        raise(StandardError, 'The replacement already occupies another slot')
       end
+      index = @items.index { |current| current.equal?(replaced) }
+      if index
+        raise(StandardError, 'The item was already returned') unless @taken[index]
+      elsif replaced.equal?(item) && @items.size < @size
+        index = @items.size
+      else
+        raise(StandardError, 'The item does not occupy a borrowed slot')
+      end
+      @items[index] = item
+      @taken[index] = false
+      @free << index
       @condition.signal
     end
   end
