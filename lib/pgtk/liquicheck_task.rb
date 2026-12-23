@@ -34,8 +34,14 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
     raise(ArgumentError, "Option 'dir' is mandatory") if !@dir || @dir.empty?
     raise(ArgumentError, "Option 'pattern' is mandatory") if !@pattern || @pattern.empty?
     errors = {}
+    origins = {}
     Dir[File.join(File.expand_path(File.join(Dir.pwd, @dir)), @pattern)].each do |file|
-      inspect(errors, file)
+      inspect(errors, file) do |key|
+        next if key.any? { |part| part.to_s.empty? }
+        origin = origins[key] ||= file
+        next if origin == file
+        (errors[file] ||= []) << "changeSet #{key.join('::').inspect} is also declared in #{origin.inspect}"
+      end
     end
     report(errors)
   end
@@ -54,6 +60,7 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
     end
     doc.xpath('databaseChangeLog/changeSet').each do |node|
       verify(errors, file, node, path)
+      yield([node['logicalFilePath'] || path, node['id'], node['author']])
     end
   end
 
