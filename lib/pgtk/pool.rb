@@ -193,7 +193,13 @@ class Pgtk::Pool
       t = Txn.new(c, @log)
       t.exec('START TRANSACTION')
       begin
-        yield(t).tap { t.exec('COMMIT') }
+        yield(t).tap do
+          t.exec('COMMIT') do |reply|
+            if reply.cmd_status == 'ROLLBACK'
+              raise(PG::InFailedSqlTransaction, 'PostgreSQL rolled back the failed transaction at COMMIT')
+            end
+          end
+        end
       ensure
         if c.transaction_status != PG::Constants::PQTRANS_IDLE
           begin
