@@ -67,6 +67,10 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   end
 
   def preflight(local, docker)
+    @docker = @docker.to_sym if @docker.is_a?(String)
+    unless %i[always never maybe].include?(@docker)
+      raise(ArgumentError, "Unknown Docker mode #{@docker.inspect}, use always, never or maybe")
+    end
     raise(IOError, 'Failed to find either PostgreSQL or Docker') unless local || docker
     if @docker == :always && !docker
       raise(ArgumentError, 'You cannot force Docker to run, because it is not installed locally')

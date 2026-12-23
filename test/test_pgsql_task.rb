@@ -14,6 +14,45 @@ require_relative 'test__helper'
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestPgsqlTask < Pgtk::Test
+  def test_respects_docker_modes_from_rake_arguments
+    Dir.mktmpdir do |dir|
+      task =
+        Pgtk::PgsqlTask.new(:choose_backend, [:mode]) do |t, args|
+          t.docker = args[:mode]
+          t.fresh = true
+          t.dir = File.join(dir, 'pgsql')
+          t.yaml = File.join(dir, 'config.yml')
+        end
+      Dir.mkdir(File.join(dir, 'pgsql'))
+      { 'always' => :local, 'never' => :docker, 'unknown' => :local }.each do |mode, available|
+        Rake::Task[:choose_backend].reenable
+        task.stub(:detect, ->(backend) { backend == available }) do
+          task.stub(:acquire, -> { flunk("Unexpected port allocation for #{mode}") }) do
+            assert_raises(ArgumentError) { Rake::Task[:choose_backend].invoke(mode) }
+          end
+        end
+        assert_path_exists(task.dir)
+      end
+    end
+  end
+
+  def test_selects_docker_over_local
+    Dir.mktmpdir do |dir|
+      task = Pgtk::PgsqlTask.new(:force_docker)
+      task.docker = 'always'
+      task.dir = File.join(dir, 'pgsql')
+      task.yaml = File.join(dir, 'config.yml')
+      task.quiet = true
+      task.port = 54_321
+      task.stub(:detect, true) do
+        task.stub(:localize, ->(*) { flunk('Expected Docker') }) do
+          task.stub(:dockerize, 'container') { Rake::Task[:force_docker].invoke }
+        end
+      end
+      assert_path_exists(task.yaml)
+    end
+  end
+
   def test_rejects_missing_local_postgresql
     Dir.mktmpdir do |dir|
       home = File.join(dir, 'pgsql')
