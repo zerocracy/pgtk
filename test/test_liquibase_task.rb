@@ -99,4 +99,30 @@ class TestLiquibaseTask < Pgtk::Test
       assert_match('CREATE TABLE public.book', File.read(schema))
     end
   end
+
+  def test_schema_dump_preserves_its_input_files
+    Dir.mktmpdir do |dir|
+      master = File.join(dir, 'master.xml')
+      config = File.join(dir, 'database.yml')
+      File.write(master, '<databaseChangeLog/>')
+      File.write(config, { 'pgsql' => { 'url' => 'jdbc:postgresql:app', 'user' => 'test', 'password' => '' } }.to_yaml)
+      target = File.join(dir, 'dump.sql')
+      File.link(config, target)
+      aliasname = File.join(dir, 'missing', '..', 'master.xml')
+      [[master, File.binread(master)], [aliasname, File.binread(master)], [target, File.binread(config)]]
+        .each_with_index do |(output, original), index|
+        name = :"colliding_dump_#{index}"
+        task =
+          Pgtk::LiquibaseTask.new(name) do |t|
+            t.master = master
+            t.yaml = [File.join(dir, 'absent.yml'), config]
+            t.schema = output
+          end
+        task.stub(:migrate, ->(*) { flunk('migration started before checking its output') }) do
+          assert_includes(assert_raises(ArgumentError) { Rake::Task[name].invoke }.message, 'refers to input file')
+        end
+        assert_equal(original, File.binread(File.expand_path(output)))
+      end
+    end
+  end
 end
