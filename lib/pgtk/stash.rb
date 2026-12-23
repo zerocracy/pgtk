@@ -121,7 +121,10 @@ class Pgtk::Stash
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    targets = SelectInto.targets(sql)
+    return modify(sql, params, result, targets + sql.scan(ALTS_RE).flatten) if targets
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -219,8 +222,8 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
-    tables = related(pure.scan(ALTS_RE).flatten)
+  def modify(pure, params, result, tables = pure.scan(ALTS_RE).flatten)
+    tables = related(tables)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
@@ -418,3 +421,5 @@ class Pgtk::Stash
     end
   end
 end
+
+require_relative 'stash/select_into'
