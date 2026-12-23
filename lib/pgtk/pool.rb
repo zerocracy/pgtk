@@ -191,18 +191,20 @@ class Pgtk::Pool
   def transaction
     connect do |c|
       t = Txn.new(c, @log)
-      t.exec('START TRANSACTION')
+      t.boundary('START TRANSACTION')
       begin
-        yield(t).tap { t.exec('COMMIT') }
+        value = yield(t)
+        t.boundary('COMMIT')
       ensure
         if c.transaction_status != PG::Constants::PQTRANS_IDLE
           begin
-            t.exec('ROLLBACK')
+            t.boundary('ROLLBACK')
           rescue StandardError => e
             @log.warn("Failed to rollback transaction: #{e.message}")
           end
         end
       end
+      value
     end
   end
 
