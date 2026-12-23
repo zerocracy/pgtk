@@ -81,7 +81,7 @@ class TestLiquibaseTask < Pgtk::Test
         t.dir = File.join(dir, 'pgsql')
         t.user = 'user'
         t.password = 'pass'
-        t.dbname = 'db'
+        t.dbname = "report=O'Brien\\west"
         t.yaml = File.join(dir, 'config.yml')
         t.quiet = true
       end
