@@ -46,7 +46,7 @@ class TestPool < Pgtk::Test
 
   def test_dumps_different_statuses
     fake_pool(4) do |pool|
-      Threads.new.assert do
+      Threads.new(8).assert(32) do
         10.times do
           pool.exec('INSERT INTO book (title) VALUES ($1)', [SecureRandom.hex(30)])
           pool.dump
