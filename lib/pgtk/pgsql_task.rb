@@ -54,6 +54,9 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     local = detect(:local)
     preflight(local, detect(:docker))
     home = File.expand_path(@dir)
+    if File.directory?(@yaml) || destination(@yaml) == destination(home)
+      raise(ArgumentError, "YAML output must be a file, but #{@yaml} is a directory")
+    end
     FileUtils.rm_rf(home) if @fresh
     raise(ArgumentError, "Directory/file #{home} is present, use fresh=true") if File.exist?(home)
     port = acquire
@@ -64,6 +67,12 @@ class Pgtk::PgsqlTask < Rake::TaskLib
         puts("YAML config saved to #{@yaml}")
       end
     end
+  end
+
+  def destination(path)
+    File.realdirpath(path)
+  rescue Errno::ENOENT
+    File.expand_path(path)
   end
 
   def preflight(local, docker)
