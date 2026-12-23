@@ -3,8 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
+require 'strscan'
 require_relative '../pgtk'
 require_relative 'impatient'
+require_relative 'pool/busy'
 
 # Retry is a decorator for Pool that automatically retries failed SELECT queries.
 # It provides fault tolerance for transient database errors by retrying read-only
@@ -50,6 +52,11 @@ require_relative 'impatient'
 # License:: MIT
 class Pgtk::Retry
   BACKOFFS = [0.05, 0.2, 1.0].freeze
+  IDENT_START = /(?:[a-z_]|[^\x00-\x7f])/i
+  IDENT_PART = /(?:[a-z0-9_]|[^\x00-\x7f])/i
+  DOLLAR_TAG = /\$(?:#{IDENT_START}#{IDENT_PART}*)?\$/
+  SQL_TOKEN = /E'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:[^"]|"")*"|#{IDENT_START}(?:#{IDENT_PART}|\$)*/im
+  private_constant :DOLLAR_TAG, :SQL_TOKEN, :IDENT_START, :IDENT_PART
 
   # Constructor.
   #
@@ -102,6 +109,7 @@ class Pgtk::Retry
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
       raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) if !e.is_a?(Pgtk::Pool::Busy) && sequence?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -115,6 +123,42 @@ class Pgtk::Retry
   # @return [Object] Result of the block
   def transaction(&)
     @pool.transaction(&)
+  end
+
+  private
+
+  # A lost acknowledgement may follow a committed nextval or setval.
+  def sequence?(query)
+    return false unless /nextval|setval|U&"/i.match?(query)
+    scan = StringScanner.new(query)
+    function = false
+    until scan.eos?
+      next if scan.skip(/\s+|--[^\r\n]*/)
+      if scan.skip(%r{/\*})
+        return true unless comment?(scan)
+        next
+      end
+      return true if function && scan.peek(1) == '('
+      return true if scan.match?(/U&"/i)
+      if (tag = scan.scan(DOLLAR_TAG))
+        return true unless scan.skip_until(Regexp.new(Regexp.escape(tag)))
+        function = false
+      else
+        token = scan.scan(SQL_TOKEN) || scan.getch
+        return true if token.start_with?("'") && token.include?('\\')
+        function = /\A(?:"(?:setval|nextval)"|setval|nextval)\z/i.match?(token)
+      end
+    end
+    false
+  end
+
+  def comment?(scan)
+    depth = 1
+    until depth.zero?
+      return false unless scan.skip_until(%r{/\*|\*/})
+      depth += scan.matched == '/*' ? 1 : -1
+    end
+    true
   end
 end
 
