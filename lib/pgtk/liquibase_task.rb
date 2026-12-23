@@ -79,6 +79,8 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     raise(ArgumentError, "The 'url' is not set in the config (YAML)") if yml['pgsql']['url'].nil?
     raise(ArgumentError, "The 'user' is not set in the config (YAML)") if yml['pgsql']['user'].nil?
     raise(ArgumentError, "The 'password' is not set in the config (YAML)") if yml['pgsql']['password'].nil?
+    return unless @schema && File.directory?(File.expand_path(@schema))
+    raise(ArgumentError, "Schema output must be a file, got a directory: #{@schema.inspect}")
   end
 
   def migrate(yml)
