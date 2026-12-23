@@ -3,7 +3,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2019-2026 Yegor Bugayenko
 # SPDX-License-Identifier: MIT
 
-require 'cgi'
 require 'uri'
 require_relative '../../pgtk'
 require_relative 'direct'
@@ -37,11 +36,11 @@ class Pgtk::Wire::Env
   def connection
     uri = URI(@value)
     Pgtk::Wire::Direct.new(
-      host: CGI.unescape(uri.host),
+      host: URI::DEFAULT_PARSER.unescape(uri.hostname),
       port: uri.port || 5432,
-      dbname: CGI.unescape(uri.path[1..]),
-      user: CGI.unescape(uri.userinfo.split(':')[0]),
-      password: CGI.unescape(uri.userinfo.split(':')[1]),
+      dbname: URI::DEFAULT_PARSER.unescape(uri.path.delete_prefix('/')),
+      user: uri.user && URI::DEFAULT_PARSER.unescape(uri.user),
+      password: uri.password && URI::DEFAULT_PARSER.unescape(uri.password),
       **(uri.query ? URI.decode_www_form(uri.query).to_h.transform_keys(&:to_sym) : {}).merge(@opts)
     ).connection
   end
