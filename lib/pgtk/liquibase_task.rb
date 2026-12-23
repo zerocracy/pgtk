@@ -50,8 +50,9 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     yml = config
     @master = File.expand_path(@master)
     validate(yml)
+    tool = backend if @schema
     migrate(yml)
-    dump(yml) if @schema
+    dump(yml, tool) if @schema
   end
 
   def config
@@ -118,18 +119,23 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     end
   end
 
-  def dump(yml)
-    @schema = File.expand_path(@schema)
+  def backend
     local = qbash('pg_dump -V', accept: nil, both: true)[1].zero?
     docker = qbash('docker -v', accept: nil, both: true)[1].zero?
     raise(IOError, 'Cannot generate schema, install either pg_dump or Docker') unless local || docker
     raise(ArgumentError, 'You set docker to :always, but Docker is not installed') if @docker == :always && !docker
+    raise(ArgumentError, 'You set docker to :never, but pg_dump is not installed') if @docker == :never && !local
+    local && @docker != :always ? :local : :docker
+  end
+
+  def dump(yml, backend)
+    @schema = File.expand_path(@schema)
     password = yml['pgsql']['password']
     host = yml.dig('pgsql', 'host')
     Dir.chdir(File.dirname(@schema)) do
       File.write(
         @schema,
-        if (local && @docker != :always) || @docker == :never
+        if backend == :local
           pgdump(yml, host, password)
         else
           host = donce_host if OS.mac? && ['localhost', '127.0.0.1'].include?(host)
