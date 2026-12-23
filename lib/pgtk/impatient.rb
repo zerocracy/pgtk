@@ -58,14 +58,16 @@ require_relative '../pgtk'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Impatient
-  # Constructor.
+  # Constructor. Convert a floating-point duration through its decimal form so
+  # that a whole number of milliseconds such as 1.001 seconds stays exact.
   #
   # @param [Pgtk::Pool] pool The pool to decorate
-  # @param [Integer] timeout Timeout in seconds for each SQL query
+  # @param [Numeric] timeout Timeout in seconds for each SQL query
   # @param [Array<Regex>] off List of regex to exclude queries from checking
   def initialize(pool, timeout, *off)
     @pool = pool
     @timeout = timeout
+    @milliseconds = [Integer((timeout.is_a?(Float) ? Rational(timeout.to_s) : timeout) * 1000), 1].max
     @off = off
   end
 
@@ -108,10 +110,9 @@ class Pgtk::Impatient
     sql = query.is_a?(Array) ? query.join(' ') : query
     return @pool.exec(sql, *args) if @off.any? { |re| re.match?(sql) }
     start = Time.now
-    ms = [Integer(@timeout * 1000), 1].max
     begin
       @pool.transaction do |t|
-        t.exec("SET LOCAL statement_timeout = #{ms}")
+        t.exec("SET LOCAL statement_timeout = #{@milliseconds}")
         t.exec(sql, *args)
       end
     rescue PG::QueryCanceled
@@ -138,9 +139,8 @@ class Pgtk::Impatient
   # @return [Object] Result of the block
   def transaction
     @pool.transaction do |t|
-      ms = [Integer(@timeout * 1000), 1].max
-      t.exec("SET LOCAL statement_timeout = #{ms}")
-      t.exec("SET LOCAL idle_in_transaction_session_timeout = #{ms}")
+      t.exec("SET LOCAL statement_timeout = #{@milliseconds}")
+      t.exec("SET LOCAL idle_in_transaction_session_timeout = #{@milliseconds}")
       yield(t)
     end
   end
