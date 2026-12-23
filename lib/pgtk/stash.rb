@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/plans'
 require_relative 'stash_inheritance'
 
 # Database query cache implementation.
@@ -30,6 +31,8 @@ require_relative 'stash_inheritance'
 # Copyright:: Copyright (c) 2019-2026 Yegor Bugayenko
 # License:: MIT
 class Pgtk::Stash
+  prepend Plans
+
   MODS = %w[INSERT DELETE UPDATE LOCK VACUUM TRANSACTION COMMIT ROLLBACK REINDEX TRUNCATE CREATE ALTER DROP SET].freeze
   MODS_RE = Regexp.new("(^|\\s)(#{MODS.join('|')})(\\s|$)")
 
@@ -251,12 +254,13 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if @stash.fetch(:routines, 0).positive?
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
       tables = pure.scan(READS_RE).flatten
       tables.uniq!
-      marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+      marks = (tables + [:routine]).to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
     end
@@ -267,6 +271,7 @@ class Pgtk::Stash
   def cache(pure, key, params, result, ret, tables, marks)
     raise(ArgumentError, "No tables at #{pure.inspect}") if tables.empty?
     @entrance.with_write_lock do
+      next unless marks[:routine] == @stash[:table_mod][:routine]
       tables.each do |t|
         @stash[:tables][t] = [] if @stash[:tables][t].nil?
         @stash[:tables][t].append(pure).uniq!
@@ -288,9 +293,10 @@ class Pgtk::Stash
 
   def bump(pure, key)
     @entrance.with_write_lock do
-      @stash[:queries][pure][key][:popularity] ||= 0
-      @stash[:queries][pure][key][:popularity] += 1
-      @stash[:queries][pure][key][:used] = Time.now
+      entry = @stash.dig(:queries, pure, key)
+      next unless entry
+      entry[:popularity] = entry.fetch(:popularity, 0) + 1
+      entry[:used] = Time.now
     end
   end
 
@@ -393,7 +399,7 @@ class Pgtk::Stash
     pinned = nil
     snapshot =
       @entrance.with_read_lock do
-        pinned = tables.to_h { |t| [t, @stash[:table_mod][t]] }
+        pinned = (tables + [:routine]).to_h { |t| [t, @stash[:table_mod][t]] }
         @stash[:queries][query]&.filter_map do |k, h|
           next unless h[:stale]
           next if h[:stale] > Time.now - @delay
