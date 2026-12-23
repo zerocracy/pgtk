@@ -31,6 +31,25 @@ class TestLiquicheckTask < Pgtk::Test
     end
   end
 
+  def test_absolute_directory
+    Dir.mktmpdir do |project|
+      migrations = File.join(project, 'migrations')
+      changes = File.join(migrations, 'changes')
+      FileUtils.mkdir_p(changes)
+      name = '001-add-index.xml'
+      populate(changes, { name => { logical_file_path: name, id: '001', author: '' } })
+      ['migrations', migrations].each do |path|
+        File.write(File.join(project, 'Rakefile'), rakefile(dir: path, pattern: '*/*.xml'))
+        output, status = qbash(
+          "cd #{Shellwords.escape(project)} && bundle exec rake liquicheck", accept: nil, both: true
+        )
+        assert_equal(1, status, "Expected Liquicheck to reject an invalid migration under #{path}")
+        assert_includes(output, name)
+        assert_includes(output, 'author is empty')
+      end
+    end
+  end
+
   def test_without_xml
     Dir.mktmpdir do |dir|
       File.join(File.expand_path(__dir__), '..', 'lib', 'pgtk', 'liquicheck_task').then do |r|
@@ -153,13 +172,13 @@ class TestLiquicheckTask < Pgtk::Test
     }
   end
 
-  def rakefile
+  def rakefile(dir: '.', pattern: '*.xml')
     File.join(File.expand_path(__dir__), '..', 'lib', 'pgtk', 'liquicheck_task').then do |r|
       <<~RUBY
         require '#{r}'
         Pgtk::LiquicheckTask.new do |t|
-          t.dir = '.'
-          t.pattern = '*.xml'
+          t.dir = #{dir.inspect}
+          t.pattern = #{pattern.inspect}
         end
       RUBY
     end
