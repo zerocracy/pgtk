@@ -83,7 +83,8 @@ class Pgtk::Retry
   end
 
   # Execute a SQL query with automatic retry on transient failures.
-  # Only SELECT queries are retried, since reads are idempotent.
+  # A SELECT followed by another statement or containing INTO is dispatched
+  # only once: PostgreSQL may have committed a write before losing the reply.
   # Non-SELECT queries propagate the original error immediately, even
   # on PG::ConnectionBad, because that error can be raised after the
   # server already received the query but before the acknowledgement
@@ -101,7 +102,7 @@ class Pgtk::Retry
     begin
       @pool.exec(sql, *)
     rescue StandardError, Pgtk::Impatient::TooSlow => e
-      raise(e) unless query.strip.upcase.start_with?('SELECT')
+      raise(e) unless Read.match?(query)
       attempt += 1
       raise(Exhausted, "Retry gave up after #{@attempts} attempts: #{e.message}") if attempt >= @attempts
       sleep(BACKOFFS[attempt - 1] || BACKOFFS.last) if e.is_a?(PG::ConnectionBad)
@@ -119,3 +120,4 @@ class Pgtk::Retry
 end
 
 require_relative 'retry/exhausted'
+require_relative 'retry/read'
