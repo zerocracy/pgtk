@@ -46,7 +46,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
 
   def run
     raise(ArgumentError, "Option 'master' is mandatory") unless @master
-    raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
+    raise(ArgumentError, "Option 'yaml' or DATABASE_URL is mandatory") unless @yaml || ENV['DATABASE_URL']
     yml = config
     @master = File.expand_path(@master)
     validate(yml)
@@ -55,6 +55,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
   end
 
   def config
+    return DatabaseUrl.config(ENV.fetch('DATABASE_URL')) unless @yaml
     yml = @yaml
     return yml if yml.is_a?(Hash)
     YAML.load_file(
@@ -145,7 +146,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
       '-h', Shellwords.escape(host),
       '-p', Shellwords.escape(yml.dig('pgsql', 'port').to_s),
       '-U', Shellwords.escape(yml.dig('pgsql', 'user')),
-      '-d', Shellwords.escape(yml.dig('pgsql', 'dbname')),
+      '-d', Shellwords.escape(yml.dig('pgsql', 'dump_url') || yml.dig('pgsql', 'dbname')),
       '-n', 'public',
       '--schema-only',
       env: { 'PGPASSWORD' => password },
@@ -164,7 +165,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
         '-h', host,
         '-p', yml.dig('pgsql', 'port').to_s,
         '-U', yml.dig('pgsql', 'user'),
-        '-d', yml.dig('pgsql', 'dbname'),
+        '-d', yml.dig('pgsql', 'dump_url') || yml.dig('pgsql', 'dbname'),
         '-n', 'public',
         '--schema-only'
       ].shelljoin,
@@ -173,3 +174,5 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     )
   end
 end
+
+require_relative 'liquibase_task/database_url'
