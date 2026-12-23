@@ -86,6 +86,48 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_keeps_a_concurrent_refresh_stale
+    fake_pool(2) do |pool|
+      stash = Pgtk::Stash.new(pool, refill: nil)
+      query = 'SELECT title FROM book WHERE title = $1'
+      assert_empty(stash.exec(query, ['Pending']))
+      stash.transaction do |tx|
+        tx.exec('INSERT INTO book (title) VALUES ($1)', ['Pending'])
+        assert_empty(stash.exec(query, ['Pending']))
+      end
+      assert_equal([{ 'title' => 'Pending' }], stash.exec(query, ['Pending']))
+      assert_same(stash.exec(query, ['Pending']), stash.exec(query, ['Pending']))
+    end
+  end
+
+  def test_keeps_a_rolled_back_refresh_stale
+    fake_pool do |pool|
+      stash = Pgtk::Stash.new(pool, refill: nil)
+      query = 'SELECT title FROM book WHERE title = $1'
+      assert_empty(stash.exec(query, ['Pending']))
+      assert_raises(RuntimeError) do
+        stash.transaction do |tx|
+          tx.exec('INSERT INTO book (title) VALUES ($1)', ['Pending'])
+          assert_equal([{ 'title' => 'Pending' }], tx.exec(query, ['Pending']))
+          raise(RuntimeError, 'abort')
+        end
+      end
+      assert_empty(stash.exec(query, ['Pending']))
+    end
+  end
+
+  def test_reuses_a_foreground_refresh
+    fake_pool do |pool|
+      reads = 0
+      query = 'SELECT title FROM book WHERE title = $1'
+      stash = Pgtk::Stash.new(HookedPool.new(pool, ->(sql) { reads += 1 if sql == query }), refill: nil)
+      assert_empty(stash.exec(query, ['Fresh']))
+      stash.exec('INSERT INTO book (title) VALUES ($1)', ['Fresh'])
+      2.times { assert_equal([{ 'title' => 'Fresh' }], stash.exec(query, ['Fresh'])) }
+      assert_equal(2, reads)
+    end
+  end
+
   def test_cache_invalidation
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
