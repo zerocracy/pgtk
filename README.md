@@ -243,8 +243,21 @@ You can exclude specific queries from timeout enforcement using regex patterns:
 impatient = Pgtk::Impatient.new(pool, 2, /^SELECT/, /^VACUUM/)
 ```
 
-The timeout is enforced on the server side: each query is wrapped in a tiny
-transaction that issues `SET LOCAL statement_timeout`, and PostgreSQL itself
+Excluded statements inherit the PostgreSQL connection's current timeout.
+Pass `default:` to apply a different deadline in seconds for those statements.
+For example, a maintenance command can take longer than an ordinary query.
+
+```ruby
+impatient = Pgtk::Impatient.new(pool, 2, /^VACUUM/i, default: 30)
+impatient.exec('VACUUM ANALYZE book')
+```
+
+The excluded command runs in autocommit on a single borrowed connection.
+PGTK restores that connection's previous `statement_timeout` before releasing
+it. Set `default: 0` to disable the server deadline for the excluded command.
+
+For queries that match none of the exclusions, PGTK opens a short
+transaction and issues `SET LOCAL statement_timeout`. PostgreSQL itself
 terminates the query at the deadline. This guarantees the server-side
 connection slot is freed even when the client cannot deliver a cancellation
 request — for example, behind a transaction-pool PgBouncer that does not
