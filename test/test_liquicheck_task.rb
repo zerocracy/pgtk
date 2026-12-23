@@ -64,6 +64,7 @@ class TestLiquicheckTask < Pgtk::Test
       assert_match(/004-some-migration.xml.+\n.+logicalFilePath is empty/, out)
       assert_match(/005-some-migration.xml.+\n.+ID is empty/, out)
       assert_match(/006-some-migration.xml.+\n.+author is empty/, out)
+      assert_match(/007-some-migration.xml.+\n.+author is empty/, out)
     end
   end
 
@@ -134,7 +135,8 @@ class TestLiquicheckTask < Pgtk::Test
       },
       '006-some-migration.xml' => {
         logical_file_path: '006-some-migration.xml', id: '006-test', author: '', context: 'test'
-      }
+      },
+      '007-some-migration.xml' => { logical_file_path: '007-some-migration.xml', id: '007', author: '   ' }
     }
   end
 
