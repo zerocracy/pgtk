@@ -8,6 +8,7 @@ require 'joined'
 require 'loog'
 require 'tago'
 require_relative '../pgtk'
+require_relative 'stash/session_commands'
 require_relative 'stash_inheritance'
 
 # Database query cache implementation.
@@ -120,8 +121,10 @@ class Pgtk::Stash
   # @param [Array] params Query parameters
   # @param [Integer] result Result format code
   # @return [PG::Result] Query result object
-  def exec(query, params = [], result = 0)
-    pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+  def exec(query, params = [], result = 0, &)
+    sql = query.is_a?(Array) ? query.join(' ') : query
+    return @pool.exec(sql, params, result, &) if SessionCommands.match?(sql)
+    pure = sql.gsub(/\s+/, ' ').strip
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
