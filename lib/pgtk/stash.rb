@@ -251,6 +251,7 @@ class Pgtk::Stash
   end
 
   def select(pure, params, result)
+    return @pool.exec(pure, params, result) if /\b(?:FROM|JOIN)\s+"?(?:pg_|information_schema"?\.)/i.match?(pure)
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)

@@ -167,6 +167,26 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_catalog_reads
+    fake_pool do |pool|
+      reads = []
+      stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = "SELECT tablename FROM pg_tables WHERE tablename = 'parcel'"
+      assert_empty(stash.exec(query))
+      stash.exec('CREATE TABLE parcel (id INTEGER)')
+      assert_equal([{ 'tablename' => 'parcel' }], stash.exec(query))
+      assert_equal(2, reads.count(query))
+      columns = "SELECT column_name FROM information_schema.columns WHERE table_name = 'parcel'"
+      assert_equal([{ 'column_name' => 'id' }], stash.exec(columns))
+      stash.exec('DROP TABLE parcel')
+      assert_empty(stash.exec(columns))
+      assert_empty(stash.exec("SELECT relname FROM pg_catalog.pg_class WHERE relname = 'parcel'"))
+      2.times { stash.exec('SELECT * FROM book') }
+      assert_equal(1, reads.count('SELECT * FROM book'))
+    end
+  end
+
   def test_query_with_semicolon
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
