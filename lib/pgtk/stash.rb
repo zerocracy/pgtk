@@ -9,6 +9,7 @@ require 'loog'
 require 'tago'
 require_relative '../pgtk'
 require_relative 'stash_inheritance'
+require_relative 'stash_triggers'
 
 # Database query cache implementation.
 #
@@ -96,6 +97,7 @@ class Pgtk::Stash
     @pool.start!
     cascade!
     inheritance!
+    triggers!
     launch!
   end
 
@@ -164,7 +166,7 @@ class Pgtk::Stash
         '  Not launched yet'
       end,
       "  #{cached} queries cached (#{cached > @cap ? 'above' : 'below'} the cap)",
-      "  #{@stash[:tables].count} tables in cache",
+      "  #{@stash[:tables].count { |t, _| t != :trigger }} tables in cache",
       "  #{list.sum { |a| a[:s] }} stale queries in cache:",
       stale(list),
       "  #{list.count { |a| a[:s].zero? }} other queries in cache:",
@@ -222,6 +224,7 @@ class Pgtk::Stash
   def modify(pure, params, result)
     tables = related(pure.scan(ALTS_RE).flatten)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
+    affected << :trigger if affected.intersect?(@stash[:triggers].to_a)
     @entrance.with_write_lock do
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
@@ -254,8 +257,7 @@ class Pgtk::Stash
     key = params.map { |value| value.nil? ? nil : value.to_s.dup }
     ret = @stash.dig(:queries, pure, key, :ret)
     if ret.nil? || @stash.dig(:queries, pure, key, :stale)
-      tables = pure.scan(READS_RE).flatten
-      tables.uniq!
+      tables = dependencies(pure)
       marks = tables.to_h { |t| [t, @stash[:table_mod][t]] }
       ret = @pool.exec(pure, params, result)
       cache(pure, key, params, result, ret, tables, marks) unless pure.include?(' NOW() ')
@@ -388,8 +390,7 @@ class Pgtk::Stash
   end
 
   def replenish(query)
-    tables = query.scan(READS_RE).flatten
-    tables.uniq!
+    tables = dependencies(query)
     pinned = nil
     snapshot =
       @entrance.with_read_lock do

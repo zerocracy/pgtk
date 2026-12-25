@@ -593,6 +593,32 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_expires_audit_rows_after_a_trigger_runs
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE orders (id INTEGER)')
+      pool.exec('CREATE TABLE recorded (item INTEGER)')
+      pool.exec(<<~SQL)
+        CREATE FUNCTION record_order() RETURNS trigger AS $$
+        BEGIN
+          INSERT INTO recorded VALUES (NEW.id);
+          RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql
+      SQL
+      pool.exec('CREATE TRIGGER record AFTER INSERT ON orders FOR EACH ROW EXECUTE FUNCTION record_order()')
+      reads = []
+      query = 'SELECT item FROM recorded'
+      stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO book (title) VALUES ($1)', ['Other'])
+      assert_empty(stash.exec(query))
+      assert_equal(1, reads.count(query))
+      stash.exec('INSERT INTO orders VALUES ($1)', [17])
+      assert_equal([{ 'item' => '17' }], stash.exec(query))
+    end
+  end
+
   def test_cascade_delete_invalidates_child_cache
     fake_pool do |pool|
       pool.exec('CREATE TABLE org (id INTEGER PRIMARY KEY)')
