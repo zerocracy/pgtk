@@ -43,6 +43,23 @@ end
 # Copyright:: Copyright (c) 2017-2026 Yegor Bugayenko
 # License:: MIT
 class TestStash < Pgtk::Test
+  def test_refill_options
+    invalid = {
+      threads: [0, -1, 1.5],
+      maxqueue: [-1, '3', nil, 1.5],
+      delay: [-1, '2', nil, Float::INFINITY, Float::NAN]
+    }
+    invalid.each do |name, values|
+      values.each do |value|
+        assert_includes(
+          assert_raises(ArgumentError) { Pgtk::Stash.new(Object.new, **{ name => value }) }.message,
+          name.to_s
+        )
+      end
+    end
+    assert_instance_of(Pgtk::Stash, Pgtk::Stash.new(Object.new, threads: 1, maxqueue: 0, delay: 0.25))
+  end
+
   def test_simple_insert
     fake_pool do |pool|
       assert_predicate(
