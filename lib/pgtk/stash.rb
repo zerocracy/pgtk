@@ -122,6 +122,7 @@ class Pgtk::Stash
   # @return [PG::Result] Query result object
   def exec(query, params = [], result = 0)
     pure = (query.is_a?(Array) ? query.join(' ') : query).gsub(/\s+/, ' ').strip
+    return modify(pure, params, result, reset: true) if relocation?(pure)
     if MODS_RE.match?(pure) || /(^|\s)pg_[a-z_]+\(/.match?(pure)
       modify(pure, params, result)
     else
@@ -219,10 +220,15 @@ class Pgtk::Stash
     items
   end
 
-  def modify(pure, params, result)
+  def relocation?(sql)
+    /\A(?:SET (?:SESSION |LOCAL )?(?:search_path|SCHEMA)|RESET (?:search_path|ALL)|DISCARD ALL)\b/i.match?(sql)
+  end
+
+  def modify(pure, params, result, reset: false)
     tables = related(pure.scan(ALTS_RE).flatten)
     affected = tables | related(tables.flat_map { |t| @cascades&.fetch(t, []) || [] })
     @entrance.with_write_lock do
+      affected |= @stash[:tables].keys if reset
       affected.each { |t| @stash[:table_inflight][t] = (@stash[:table_inflight][t] || 0) + 1 }
     end
     begin

@@ -86,6 +86,28 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_search_path
+    fake_pool do |pool|
+      pool.exec('CREATE SCHEMA archive')
+      pool.exec('CREATE TABLE archive.book (title TEXT)')
+      pool.exec("INSERT INTO archive.book VALUES ('old')")
+      pool.exec("INSERT INTO book (title) VALUES ('new')")
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      query = 'SELECT title FROM book'
+      assert_equal('new', stash.exec(query).first['title'])
+      stash.exec('SET search_path TO archive, public')
+      assert_equal('old', pool.exec(query).first['title'])
+      assert_equal('old', stash.exec(query).first['title'])
+      stash.exec('RESET search_path')
+      assert_equal('new', stash.exec(query).first['title'])
+      stash.exec("set schema 'archive'")
+      assert_equal('old', stash.exec(query).first['title'])
+      stash.exec('RESET ALL')
+      assert_equal('new', stash.exec(query).first['title'])
+    end
+  end
+
   def test_cache_invalidation
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
