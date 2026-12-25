@@ -20,6 +20,42 @@ class TestWire < Pgtk::Test
     end
   end
 
+  def test_reconnects_from_another_directory
+    fake_config do |file|
+      name = File.basename(file)
+      config = YAML.load_file(file)
+      original = config['pgsql']['dbname']
+      wire = Dir.chdir(File.dirname(file)) { Pgtk::Wire::Yaml.new(name) }
+      Dir.mktmpdir do |other|
+        config['pgsql']['dbname'] = 'postgres'
+        File.write(File.join(other, name), config.to_yaml)
+        conn = Dir.chdir(other) { wire.connection }
+        assert_equal(original, conn.db)
+      ensure
+        conn&.close
+      end
+    end
+  end
+
+  def test_follows_directory_symlink
+    fake_config do |file|
+      name = File.basename(file)
+      config = YAML.load_file(file)
+      original = config['pgsql']['dbname']
+      Dir.mktmpdir do |other|
+        child = File.join(File.dirname(file), 'child')
+        Dir.mkdir(child)
+        File.symlink(child, File.join(other, 'link'))
+        config['pgsql']['dbname'] = 'postgres'
+        File.write(File.join(other, name), config.to_yaml)
+        conn = Dir.chdir(other) { Pgtk::Wire::Yaml.new(File.join('link', '..', name)) }.connection
+        assert_equal(original, conn.db)
+      ensure
+        conn&.close
+      end
+    end
+  end
+
   def test_connects_via_env_variable
     fake_config do |f|
       c = YAML.load_file(f)['pgsql']

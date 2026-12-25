@@ -17,11 +17,11 @@ module Pgtk::Wire; end
 class Pgtk::Wire::Yaml
   # Constructor.
   #
-  # @param [String] file Path to the YAML configuration file
+  # @param [String] file Path to the YAML configuration file, relative to the current directory at construction
   # @param [String] node The root node name in the YAML file containing PostgreSQL configuration
   def initialize(file, node = 'pgsql')
     raise(ArgumentError, "The name of the file can't be nil") if file.nil?
-    @file = file
+    @file = File.absolute_path?(file) ? file : File.join(Dir.pwd, file)
     raise(ArgumentError, "The name of the node in the YAML file can't be nil") if node.nil?
     @node = node
   end
