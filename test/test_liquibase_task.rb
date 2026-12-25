@@ -8,6 +8,7 @@ require 'tmpdir'
 require 'yaml'
 require_relative '../lib/pgtk/liquibase_task'
 require_relative '../lib/pgtk/pgsql_task'
+require_relative '../lib/pgtk/wire'
 require_relative 'test__helper'
 
 # Liquibase rake task test.
@@ -72,6 +73,31 @@ class TestLiquibaseTask < Pgtk::Test
       end.message,
       'the-file-doesnt-exist.xml'
     )
+  end
+
+  def test_schema_from_jdbc
+    fake_config do |file|
+      conn = Pgtk::Wire::Yaml.new(file).connection
+      conn.exec('CREATE SCHEMA tenant')
+      cfg = YAML.load_file(file)
+      cfg['pgsql']['url'] += '&currentSchema=tenant'
+      File.write(file, cfg.to_yaml)
+      schema = File.join(File.dirname(file), 'tenant.sql')
+      Pgtk::LiquibaseTask.new(:tenant) do |task|
+        task.master = File.join(__dir__, '../test-resources/master.xml')
+        task.yaml = file
+        task.liquibase = '4.25.1'
+        task.schema = schema
+        task.docker = ENV['GITHUB_WORKFLOW'] == 'docker' ? :always : :maybe
+        task.quiet = true
+      end
+      Rake::Task[:tenant].invoke
+      assert_equal('tenant.book', conn.exec("SELECT to_regclass('tenant.book') AS name").first['name'])
+      assert_includes(File.read(schema), 'CREATE TABLE tenant.book')
+      refute_includes(File.read(schema), 'CREATE TABLE public.book')
+    ensure
+      conn&.close
+    end
   end
 
   def test_schema_dump

@@ -11,6 +11,7 @@ require 'qbash'
 require 'rake'
 require 'rake/tasklib'
 require 'shellwords'
+require 'uri'
 require 'yaml'
 require_relative '../pgtk'
 
@@ -139,6 +140,15 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
     end
   end
 
+  # A single JDBC currentSchema selects the schema of unqualified migrations.
+  # Keep the default for search paths where the active schema is ambiguous.
+  def namespace(yml)
+    name = URI.decode_www_form(yml.dig('pgsql', 'url').partition('?').last).to_h['currentSchema']&.strip
+    return 'public' unless name
+    return name if /\A"(?:[^"]|"")+"\z/.match?(name)
+    /\A[a-z_][a-z0-9_$]*\z/i.match?(name) ? name.downcase : 'public'
+  end
+
   def pgdump(yml, host, password)
     qbash(
       'pg_dump',
@@ -146,7 +156,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
       '-p', Shellwords.escape(yml.dig('pgsql', 'port').to_s),
       '-U', Shellwords.escape(yml.dig('pgsql', 'user')),
       '-d', Shellwords.escape(yml.dig('pgsql', 'dbname')),
-      '-n', 'public',
+      '-n', Shellwords.escape(namespace(yml)),
       '--schema-only',
       env: { 'PGPASSWORD' => password },
       stdout: @quiet ? Loog::NULL : Loog::REGULAR,
@@ -165,7 +175,7 @@ class Pgtk::LiquibaseTask < Rake::TaskLib
         '-p', yml.dig('pgsql', 'port').to_s,
         '-U', yml.dig('pgsql', 'user'),
         '-d', yml.dig('pgsql', 'dbname'),
-        '-n', 'public',
+        '-n', namespace(yml),
         '--schema-only'
       ].shelljoin,
       stdout: @quiet ? Loog::NULL : Loog::REGULAR,
