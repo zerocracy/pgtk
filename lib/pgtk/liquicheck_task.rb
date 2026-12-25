@@ -53,7 +53,8 @@ class Pgtk::LiquicheckTask < Rake::TaskLib
       )
     end
     doc.xpath('databaseChangeLog/changeSet').each do |node|
-      verify(errors, file, node, path)
+      logical = node['logicalFilePath']
+      verify(errors, file, node, logical ? File.basename(logical) : path)
     end
   end
 

@@ -51,6 +51,29 @@ class TestLiquicheckTask < Pgtk::Test
     end
   end
 
+  def test_changeset_path
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, '002-combined.xml')
+      File.write(file, <<~XML)
+        <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" logicalFilePath="002-combined.xml">
+          <changeSet id="001" author="migration" logicalFilePath="001-original.xml"><sql>SELECT 1</sql></changeSet>
+          <changeSet id="002" author="migration"><sql>SELECT 2</sql></changeSet>
+        </databaseChangeLog>
+      XML
+      Pgtk::LiquicheckTask.new(:combined) do |task|
+        task.dir = '.'
+        task.pattern = '*.xml'
+      end
+      Dir.stub(:pwd, dir) do
+        assert_silent { Rake::Task[:combined].invoke }
+        File.write(file, File.read(file).sub('001-original.xml', '003-original.xml'))
+        assert_output(/ID "001" is not the beginning of a logicalFilePath "003-original.xml"/) do
+          assert_raises(SystemExit) { Rake::Task[:combined].execute }
+        end
+      end
+    end
+  end
+
   def test_with_empty_attributes
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, 'Rakefile'), rakefile)
