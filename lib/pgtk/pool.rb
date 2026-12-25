@@ -19,6 +19,9 @@ require_relative 'wire'
 # and provides transaction support. It's the core class for interacting
 # with a PostgreSQL database in this library.
 #
+# Create and start a separate pool in each worker after a fork.
+# Connections opened in a parent process cannot be used by a child.
+#
 # Basic usage:
 #
 #   # Create a wire that knows how to connect to PostgreSQL
@@ -87,6 +90,7 @@ class Pgtk::Pool
   #
   # @return [String] Summary of inner state
   def dump
+    ownership!
     [
       'Pgtk::Pool',
       "  Pgtk version: #{Pgtk::VERSION}",
@@ -103,6 +107,8 @@ class Pgtk::Pool
   # open at the same time. For example, Heroku free PostgreSQL database
   # allows only one connection open.
   def start!
+    @pid ||= Process.pid
+    ownership!
     return if @started
     @max.times do
       @pool.push(@wire.connection)
@@ -208,7 +214,12 @@ class Pgtk::Pool
 
   private
 
+  def ownership!
+    raise(RuntimeError, 'Create a new PostgreSQL pool after fork') if @pid && @pid != Process.pid
+  end
+
   def connect
+    ownership!
     conn = @pool.pop
     begin
       reason = cause(conn) || stale(conn)

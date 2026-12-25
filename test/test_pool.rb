@@ -30,6 +30,27 @@ class TestPool < Pgtk::Test
     end
   end
 
+  def test_inherited_pool
+    skip('fork is unavailable') unless Process.respond_to?(:fork)
+    fake_pool do |pool|
+      pool.exec("SET application_name = 'parent'")
+      pid =
+        Process.fork do
+          pool.exec("SET application_name = 'child'")
+          exit!(1)
+        rescue RuntimeError => e
+          exit!(e.message.include?('fork') ? 0 : 2)
+        end
+      waited, status = Process.wait2(pid)
+      assert_equal(pid, waited)
+      assert_predicate(status, :exited?)
+      assert_equal('parent', pool.exec('SHOW application_name').first['application_name'])
+      assert_predicate(status, :success?)
+      pool.start!
+      assert_equal('parent', pool.exec('SHOW application_name').first['application_name'])
+    end
+  end
+
   def test_dumps_itself
     fake_pool do |pool|
       assert_includes(pool.dump, pool.version)
