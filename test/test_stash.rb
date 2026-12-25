@@ -167,6 +167,29 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_temporary_shadow
+    fake_pool do |pool|
+      reads = []
+      stash = Pgtk::Stash.new(HookedPool.new(pool, reads.method(:push)), refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      pool.exec("INSERT INTO book (title) VALUES ('published')")
+      pool.exec('CREATE TABLE shelf (id INT)')
+      query = 'SELECT title FROM book'
+      other = 'SELECT * FROM shelf'
+      stash.exec(other)
+      assert_equal('published', stash.exec(query).first['title'])
+      stash.exec("CREATE TEMP TABLE book AS SELECT 'draft' AS title")
+      assert_equal('draft', pool.exec(query).first['title'])
+      assert_equal('draft', stash.exec(query).first['title'])
+      stash.exec('DROP TABLE book')
+      assert_equal('published', stash.exec(query).first['title'])
+      stash.exec('create temporary table if not exists book (title text)')
+      assert_empty(stash.exec(query))
+      stash.exec(other)
+      assert_equal(1, reads.count(other))
+    end
+  end
+
   def test_query_with_semicolon
     fake_pool do |pool|
       stash = Pgtk::Stash.new(pool)
