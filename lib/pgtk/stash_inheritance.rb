@@ -8,7 +8,7 @@ require_relative '../pgtk'
 class Pgtk::Stash
   private
 
-  # Discover table inheritance at startup. A write to a partition can affect
+  # Discover table inheritance. A write to a partition can affect
   # reads on its ancestors, and a parent write can reach any descendant.
   def inheritance!
     parents = Hash.new { |h, k| h[k] = [] }
@@ -27,6 +27,11 @@ class Pgtk::Stash
       (parents.keys | children.keys).to_h do |table|
         [table, transitive(table, parents, []) | transitive(table, children, [])]
       end
+  end
+
+  # A new link can route writes through a relation absent at startup.
+  def repartitioned?(sql)
+    sql.match?(/\A(?:CREATE|ALTER) TABLE .*?\b(?:PARTITION OF|ATTACH PARTITION|DETACH PARTITION|INHERITS?)\b/i)
   end
 
   def related(tables)

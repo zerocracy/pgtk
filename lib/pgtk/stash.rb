@@ -134,9 +134,11 @@ class Pgtk::Stash
   # @yield [Pgtk::Stash] A stash connected to the transaction
   # @return [Object] The result of the block
   def transaction
+    state = @stash.dup
+    original = state[:inheritance]
     @pool.transaction do |t|
-      yield(Pgtk::Stash.new(t, stash: @stash, loog: @loog, entrance: @entrance))
-    end
+      yield(Pgtk::Stash.new(t, stash: state, loog: @loog, entrance: @entrance))
+    end.tap { inheritance! unless original.equal?(state[:inheritance]) }
   end
 
   private
@@ -227,6 +229,7 @@ class Pgtk::Stash
     end
     begin
       @pool.exec(pure, params, result).tap do
+        inheritance! if repartitioned?(pure)
         now = Time.now
         @entrance.with_write_lock do
           affected.each do |t|

@@ -616,6 +616,56 @@ class TestStash < Pgtk::Test
     end
   end
 
+  def test_keeps_partition_links_after_rollback
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE recent PARTITION OF archive FOR VALUES FROM (0) TO (10)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      assert_raises(RuntimeError) do
+        stash.transaction do |txn|
+          txn.exec('ALTER TABLE archive DETACH PARTITION recent')
+          raise(RuntimeError, 'rollback')
+        end
+      end
+      query = 'SELECT id FROM archive'
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO recent VALUES (5)')
+      assert_equal([{ 'id' => '5' }], stash.exec(query))
+    end
+  end
+
+  def test_tracks_partitions_attached_after_startup
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+      pool.exec('CREATE TABLE recent (id integer)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      stash.transaction do |txn|
+        txn.exec('ALTER TABLE archive ATTACH PARTITION recent FOR VALUES FROM (0) TO (10)')
+      end
+      query = 'SELECT id FROM archive'
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO recent VALUES (4)')
+      assert_equal([{ 'id' => '4' }], pool.exec(query))
+      assert_equal(pool.exec(query), stash.exec(query))
+    end
+  end
+
+  def test_tracks_partitions_created_after_startup
+    fake_pool do |pool|
+      pool.exec('CREATE TABLE archive (id integer) PARTITION BY RANGE (id)')
+      stash = Pgtk::Stash.new(pool, refill: nil, capping: nil, retirement: nil)
+      stash.start!
+      stash.exec('CREATE TABLE recent PARTITION OF archive FOR VALUES FROM (0) TO (10)')
+      query = 'SELECT id FROM recent'
+      assert_empty(stash.exec(query))
+      stash.exec('INSERT INTO archive VALUES (6)')
+      assert_equal([{ 'id' => '6' }], pool.exec(query))
+      assert_equal(pool.exec(query), stash.exec(query))
+    end
+  end
+
   def test_invalidates_cached_rows_across_partitions
     fake_pool do |pool|
       pool.exec('CREATE TABLE ledger (id integer) PARTITION BY RANGE (id)')
