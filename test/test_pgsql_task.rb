@@ -98,6 +98,19 @@ class TestPgsqlTask < Pgtk::Test
     connection.verify
   end
 
+  def test_only_the_owner_stops_the_local_server
+    shutdown(:local_shutdown, 'kill -TERM 123') do |task, dir|
+      task.dir = dir
+      Process.stub(:spawn, 123) { task.__send__(:localize, dir, nil, 54_321) }
+    end
+  end
+
+  def test_only_the_owner_stops_the_container
+    shutdown(:docker_shutdown, 'docker stop abc123') do |task, dir|
+      task.__send__(:dockerize, dir, nil, 54_321)
+    end
+  end
+
   def test_basic
     Dir.mktmpdir do |dir|
       Pgtk::PgsqlTask.new(:p2) do |t|
@@ -162,6 +175,35 @@ class TestPgsqlTask < Pgtk::Test
           ).strip}"
         )
       )
+    end
+  end
+
+  private
+
+  def shutdown(name, expected)
+    task = Pgtk::PgsqlTask.new(name)
+    task.quiet = true
+    stop = nil
+    connection = Minitest::Mock.new
+    connection.expect(:close, nil)
+    Dir.mktmpdir do |dir|
+      task.stub(:at_exit, ->(&block) { stop = block }) do
+        task.stub(:qbash, 'abc123') do
+          PG.stub(:connect, ->(**) { connection }) { yield(task, dir) }
+        end
+      end
+    end
+    commands = []
+    record =
+      lambda do |cmd, **|
+        commands << cmd
+        ['', 0]
+      end
+    task.stub(:qbash, record) do
+      Process.stub(:pid, Process.pid + 1) { stop.call }
+      assert_empty(commands)
+      stop.call
+      assert_equal(expected, commands.last)
     end
   end
 end
