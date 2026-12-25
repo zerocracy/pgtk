@@ -12,6 +12,7 @@ require 'rake/tasklib'
 require 'random-port'
 require 'securerandom'
 require 'shellwords'
+require 'socket'
 require 'tempfile'
 require 'waitutil'
 require 'yaml'
@@ -53,6 +54,7 @@ class Pgtk::PgsqlTask < Rake::TaskLib
   def run
     local = detect(:local)
     preflight(local, detect(:docker))
+    available unless @port.nil?
     home = File.expand_path(@dir)
     FileUtils.rm_rf(home) if @fresh
     raise(ArgumentError, "Directory/file #{home} is present, use fresh=true") if File.exist?(home)
@@ -76,6 +78,19 @@ class Pgtk::PgsqlTask < Rake::TaskLib
     end
     raise(ArgumentError, "Option 'dir' is mandatory") unless @dir
     raise(ArgumentError, "Option 'yaml' is mandatory") unless @yaml
+  end
+
+  def available
+    return unless @port.to_s.match?(/\A[0-9]+\z/)
+    number = Integer(@port.to_s, 10)
+    return unless number.between?(1, 65_535)
+    %w[127.0.0.1 ::1].each do |host|
+      TCPServer.new(host, number).close
+    rescue Errno::EAFNOSUPPORT, Errno::EADDRNOTAVAIL, Errno::EPROTONOSUPPORT
+      next
+    rescue Errno::EADDRINUSE
+      raise(IOError, "TCP port #{@port} is already in use on #{host}")
+    end
   end
 
   def acquire

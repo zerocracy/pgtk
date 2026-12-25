@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 require 'rake'
+require 'socket'
 require 'tmpdir'
 require 'yaml'
 require_relative '../lib/pgtk/pgsql_task'
@@ -29,6 +30,33 @@ class TestPgsqlTask < Pgtk::Test
         end
       end
       assert_path_exists(home)
+    end
+  end
+
+  def test_busy_port
+    Dir.mktmpdir do |dir|
+      task = Pgtk::PgsqlTask.new(:busy_port)
+      task.dir = File.join(dir, 'data')
+      task.yaml = File.join(dir, 'cfg.yml')
+      task.fresh = true
+      task.quiet = true
+      Dir.mkdir(task.dir)
+      marker = File.join(task.dir, 'existing')
+      File.write(marker, 'old')
+      TCPServer.open('127.0.0.1', 0) do |server|
+        task.port = server.local_address.ip_port.to_s
+        task.stub(:detect, ->(backend) { backend == :local }) do
+          task.stub(:launch, ->(*) { flunk('startup reached an occupied port') }) do
+            assert_includes(assert_raises(IOError) { task.__send__(:run) }.message, task.port)
+          end
+        end
+      end
+      assert_equal('old', File.read(marker))
+      refute_path_exists(task.yaml)
+      task.stub(:detect, ->(backend) { backend == :local }) do
+        task.stub(:launch, 'locally') { task.__send__(:run) }
+      end
+      assert_path_exists(task.yaml)
     end
   end
 
